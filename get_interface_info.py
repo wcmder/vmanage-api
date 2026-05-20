@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""
+vManage interface matcher (compatible with api_get_with_backoff returning requests.Response)
+
+Per your API guide:
+- deviceId parameter for /dataservice/device/interface is the Device IP (system-ip),
+  e.g. deviceId=169.254.10.10
+
+Features:
+- Prompt: scan ALL devices or only a comma-separated list of system IPs
+- Prompt: optional interface filters (if-oper-status, duplex, auto-neg, speed-mbps)
+- Fetch interfaces per device
+- Match interfaces
+- Pretty aligned console output (wide columns + truncation)
+- Save ONE FILE PER HOST:
+    output/<hostname>_if_info_<YYYYMMDD_HHMM>.txt
+"""
+
+import argparse
+import csv
+import json
+import os
+import re
+from pathlib import Path
+from datetime import datetime
+from typing import Dict, Any, List, Tuple, Optional, Set
+
+from sdwan_api import authenticate, api_get_with_backoff, prompt_for_system_ip_filter
+from conf import PROJECT_CONFIG
+
+
+
+BLUE = "\033[34m"
+GREEN = "\033[32m"
+RED = "\033[31m"
+RESET = "\033[0m"
+
+
+# =====================================================================
+#  USER-PROMPTED FILTERS (API GUIDE KEYS)
+# =====================================================================
+FILTER_FIELDS = {
+    "vpn-id": {"prompt": "vpn-id(s) comma-separated (e.g. 0,1,512)"},
+    "ifname": {"prompt": "interface name(s) comma-separated (exact unless -r)"},
+    "ip-address": {"prompt": "ip address assgined (yes/no)"},
+    "if-oper-status": {"prompt": "if-oper-status (up/down)"},
+    "auto-negotiate": {"prompt": "auto-negotiate (true/false)"},
+    "negotiated-duplex-mode": {"prompt": "negotiated duplex mode (full/half)"},
+    "speed-mbps": {"prompt": "speed (e.g. 1000, 10000)"},
+}
+
+# Display fields (API guide keys) — widened for readability
+DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
+    ("ifname", "IfName", 30),
+    ("ip-address", "IP", 20),
+    ("hwaddr", "MAC", 22),
+    ("if-oper-status", "Oper", 30),
+    ("if-admin-status", "Admin", 16),
+
+    ("auto-negotiate", "AutoNeg", 10),
+    ("negotiated-duplex-mode", "NegDuplex", 12),
+    ("negotiated-port-speed", "NegSpeed", 12),
+    ("speed-mbps", "SpeedMbps", 10),
+
+    ("vpn-id", "VPN", 5),
+]
+
+# Base columns (left side)
+HOST_W = 28
+SYSIP_W = 15
+
+
+# =====================================================================
+#  HELPERS
+# =====================================================================
+def _normalize(v: Any) -> str:
+    if v is None:
+        return ""
+    return str(v).strip().lower()
+
+
+def _safe_filename(name: str) -> str:
+    name = (name or "").strip()
+    name = name.replace("/", "_").replace("\\", "_")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+    return name or "unknown_host"
+
+
+def fmt(val: Any, width: int) -> str:
+    """
+    Format table fields nicely:
+      - Convert None/empty -> n/a
+      - Truncate long strings with ...
+      - Pad to fixed width
+    """
+    s = "n/a" if val is None else str(val)
+    if s == "":
+        s = "n/a"
+    if len(s) > width:
+        if width <= 3:
+            return s[:width]
+        return s[: width - 3] + "..."
+    return f"{s:{width}}"
+
+def _split_csv_list(s: str) -> List[str]:
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+def prompt_for_filters() -> Dict[str, Any]:
+    user_filters: Dict[str, Any] = {}
+
+    print("\nInterface Match Filters (leave blank to skip)\n---------------------------------------------")
+    for field, meta in FILTER_FIELDS.items():
+        val = input(f"{meta['prompt']}: ").strip()
+        if not val:
+            continue
+
+        # multi-value fields
+        if field in ("vpn-id", "ifname"):
+            user_filters[field] = [_normalize(x) for x in _split_csv_list(val)]
+        else:
+            user_filters[field] = _normalize(val)
+
+    if not user_filters:
+        print("\n[INFO] No filters selected → matching ALL interfaces\n")
+    else:
+        # nicer print
+        parts = []
+        for k, v in user_filters.items():
+            if isinstance(v, list):
+                parts.append(f"{k}=[{', '.join(v)}]")
+            else:
+                parts.append(f"{k}={v}")
+        print(f"\n[INFO] Using filters: {', '.join(parts)}\n")
+
+    return user_filters
+
+
+def normalize_duplex_expected(expected: str) -> str:
+    """
+    User enters: full / half / full-duplex / half-duplex
+    Normalize into the device-returned form:
+        full-duplex / half-duplex
+    """
+    e = expected.strip().lower()
+    if e in ("full", "full-duplex"):
+        return "full-duplex"
+    if e in ("half", "half-duplex"):
+        return "half-duplex"
+    return e
+
+
+def interface_matches(iface: Dict[str, Any], user_filters: Dict[str, Any], relax: bool) -> bool:
+    """
+    This is to filter all interfaces based on uesr input -
+
+    Special rule:
+      - if-oper-status:
+          * user enters 'up'   => match if-oper-status containing 'ready' or 'up'
+          * user enters 'down' => match if-oper-status NOT containing 'ready'
+          * otherwise          => normal substring match
+
+    Other fields:
+      - true/false => exact match
+      - otherwise  => substring match
+
+    Duplex rule:
+      - negotiated-duplex-mode:
+          * user enters full/half → match full-duplex/half-duplex exactly
+    """
+
+    for field, expected in user_filters.items():
+        actual = _normalize(iface.get(field, ""))
+
+        if actual == "":
+            return False
+
+        # ------------------------------------------------------
+        # SPECIAL CASE: ifname (allow multiple; case-insensitive)
+        #   - exact match by default
+        #   - substring match if relax=True
+        #   - OR logic across the list
+        # ------------------------------------------------------
+        if field == "ifname":
+            have = _normalize(iface.get("ifname", ""))
+            wants = expected if isinstance(expected, list) else [_normalize(expected)]
+
+            if relax:
+                if not any(w in have for w in wants):
+                    return False
+            else:
+                if have not in wants:
+                    return False
+            continue
+        
+        # ------------------------------------------------------
+        # SPECIAL CASE: vpn-id (allow multiple; exact match)
+        # ------------------------------------------------------
+        if field == "vpn-id":
+            have = _normalize(iface.get("vpn-id", ""))
+            wants = expected if isinstance(expected, list) else [_normalize(expected)]
+            # normalize user entries like "vpn 0"
+            wants = [w.replace("vpn", "").strip() for w in wants]
+            if have not in wants:
+                return False
+            continue
+
+
+        # ------------------------------------------------------
+        # SPECIAL CASE: if-oper-status up/down csvcut
+        # ------------------------------------------------------
+        if field == "if-oper-status":
+            if expected == "up":
+                # Treat "ready" as operational UP
+                if not any(word in actual for word in ("ready", "up")):
+                    return False
+
+            elif expected == "down":
+                # Down = anything NOT ready
+                if any(word in actual for word in ("ready", "up")):
+                    return False
+
+            else:
+                # Normal substring match
+                if expected not in actual:
+                    return False
+
+            continue
+
+        # ------------------------------------------------------
+        # SPECIAL CASE: Duplex normalization
+        # full → full-duplex, half → half-duplex
+        # ------------------------------------------------------
+        if field == "negotiated-duplex-mode":
+            want = normalize_duplex_expected(expected)
+
+            # Exact match is safest
+            if actual != want:
+                return False
+
+            continue
+
+        # ------------------------------------------------------
+        # SPECIAL CASE: ip-address
+        # yes - interface has IP address
+        # no - interface has 0.0.0.0 or '' or - or None or n/a
+        # ------------------------------------------------------
+        if field == "ip-address":
+            have = _normalize(iface.get("ip-address", ""))
+
+            # match interface with IP address
+            if _normalize(expected) == "yes":
+                if have in ("0.0.0.0", "", "-", "None", "n/a"):
+                    return False
+            if _normalize(expected) == "no":
+                if have not in ("0.0.0.0", "", "-", "None", "n/a"):
+                    return False
+            
+            continue
+
+        # ------------------------------------------------------
+        # BOOLEAN exact match
+        # ------------------------------------------------------
+        if expected in ("true", "false"):
+            if actual != expected:
+                return False
+
+            continue
+
+        # ------------------------------------------------------
+        # Normal substring match
+        # ------------------------------------------------------
+        if expected not in actual:
+            return False
+
+    return True
+
+
+def build_header() -> str:
+    row = f"{'Hostname':{HOST_W}} {'System-IP':{SYSIP_W}} "
+    for _key, label, width in DISPLAY_FIELDS:
+        row += f"{label:{width}} "
+    return row.rstrip()
+
+
+def pretty_field(key: str, val: Any) -> Any:
+    if val is None:
+        return None
+
+    s = str(val).strip()
+
+    # Always normalize these two keys
+    if key == "negotiated-port-speed":
+        # speed-1gb -> 1gb, speed-100mb -> 100mb
+        if s.lower().startswith("speed-"):
+            return s[6:]  # remove "speed-"
+        return s
+
+    if key == "negotiated-duplex-mode":
+        # full-duplex/half-duplex/auto-duplex/unknown-duplex -> full/half/auto/unknown
+        return s.replace("-duplex", "").replace("-Duplex", "").replace("-DUPLEX", "")
+
+    return s
+
+
+def build_row(hostname: str, system_ip: str, iface: Dict[str, Any]) -> str:
+    row = f"{fmt(hostname, HOST_W)} {fmt(system_ip, SYSIP_W)} "
+    for key, _label, width in DISPLAY_FIELDS:
+        raw = iface.get(key)
+        v = pretty_field(key, raw)
+        row += fmt(v, width) + " "
+
+    return row.rstrip()
+
+
+def build_full_interface_url(vmanage_host: str, device_ip: str) -> str:
+    """
+    Per your guide: deviceId = Device IP (system-ip)
+    """
+    base = (vmanage_host or "").rstrip("/")
+    return f"{base}/dataservice/device/interface?deviceId={device_ip}"
+
+
+def parse_response_json(resp, url: str, debug_once: bool = False) -> Optional[Dict[str, Any]]:
+    """
+    api_get_with_backoff returns a requests.Response object.
+    Convert to JSON dict via resp.json().
+    If response is redirect/HTML/non-JSON, print a short warning (once).
+    """
+    if resp is None:
+        return None
+
+    status = getattr(resp, "status_code", None)
+
+    if status in (301, 302, 303, 307, 308):
+        if debug_once:
+            loc = ""
+            try:
+                loc = resp.headers.get("Location", "")
+            except Exception:
+                pass
+            print(f"[WARN] Redirect for {url} status={status} location={loc}\n")
+        return None
+
+    try:
+        return resp.json()
+    except Exception:
+        if debug_once:
+            ct = ""
+            try:
+                ct = resp.headers.get("Content-Type", "")
+            except Exception:
+                pass
+            body = ""
+            try:
+                body = (resp.text or "")[:400]
+            except Exception:
+                body = str(resp)[:400]
+            print(f"[WARN] Non-JSON response for {url} status={status} content-type={ct}")
+            print(f"[WARN] Body (first 400 chars): {body}\n")
+        return None
+
+
+def print_summary(
+    *,
+    total_matches: int,
+    dev_scanned: int,
+    dev_failed: int,
+    iface_seen: int,
+    user_filters: Dict[str, Any],
+) -> None:
+    
+    ok = dev_scanned - dev_failed
+
+    print("\n[INFO] Summary:")
+    print(f"  Total matches: {total_matches}")
+    print(f"  Devices successful scanned: {ok} out of {dev_scanned}")
+    print(f"  Devices scan failed: {dev_failed}")
+    print(f"  Interfaces returned (total): {iface_seen}")
+
+    if iface_seen == 0:
+        print("  TIP: If Interfaces returned is 0, check WARN output above or enable printed_debug.")
+
+    print("  Filters used:")
+    if not user_filters:
+        print("    None")
+    else:
+        for k, v in user_filters.items():
+            if isinstance(v, list):
+                print(f"    {k} = {', '.join(v)}")
+            else:
+                print(f"    {k} = {v}")
+
+    print("")
+
+def save_matches_csv(matches: List[Dict[str, Any]], output_dir: Path, timestamp: str) -> Path:
+    """
+    Save all matches to ONE CSV file.
+    Columns: hostname, system_ip, plus all DISPLAY_FIELDS keys.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    filename = output_dir / f"sdr_if_info_{timestamp}.csv"
+
+    field_keys = [k for (k, _label, _w) in DISPLAY_FIELDS]
+    header = ["hostname", "system_ip"] + field_keys
+
+    with open(filename, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+
+        for m in matches:
+            iface = m["iface"]
+            row = [m["hostname"], m["system_ip"]]
+            for k in field_keys:
+                raw = iface.get(k, "")
+                pretty = pretty_field(k, raw)
+                row.append("" if pretty is None else str(pretty))
+            w.writerow(row)
+
+    return filename
+
+
+def save_error_log(errors: List[str], output_dir: Path, timestamp: str) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    filename = output_dir / f"errors_if_info_{timestamp}.txt"
+    with open(filename, "w", encoding="utf-8") as f:
+        if not errors:
+            f.write("No errors.\n")
+        else:
+            for line in errors:
+                f.write(line + "\n")
+    return filename
+
+# =====================================================================
+#  CORE LOGIC
+# =====================================================================
+
+def find_matching_interfaces(project: str, csv: bool = False, relax: bool = False, ip: bool = False,) -> None:
+    if project not in PROJECT_CONFIG:
+        print(f"[ERROR] Unknown project '{project}'.")
+        return
+
+    config = PROJECT_CONFIG[project]
+    vmanage_host = config.get("vmanage_host", "")
+    if not vmanage_host:
+        print("[ERROR] PROJECT_CONFIG missing 'vmanage_host' for this project.")
+        return
+
+    session, devices = authenticate(config)
+    if not devices:
+        print("[ERROR] No devices returned from vManage.")
+        return
+
+    print(f"\n[INFO] Retrieved {len(devices)} devices from vManage\n")
+
+    filtered_sys_ips = prompt_for_system_ip_filter(devices)
+    user_filters = prompt_for_filters()
+
+    matches: List[Dict[str, Any]] = []
+
+    dev_scanned = 0
+    dev_failed = 0
+    iface_seen = 0
+    printed_debug = False
+    error_lines: List[str] = []
+
+    scan_total = sum(
+        1 for d in devices
+        if (d.get("system-ip") and
+            (not filtered_sys_ips or d.get("system-ip").strip() in filtered_sys_ips))
+    )
+    print(f"\n[INFO] Scanning {scan_total} device(s)...\n")
+
+    for dev in devices:
+        hostname = dev.get("host-name", "n/a")
+        system_ip = (dev.get("system-ip") or "").strip()
+
+        if filtered_sys_ips and system_ip not in filtered_sys_ips:
+            continue
+        if not system_ip:
+            continue
+
+        dev_scanned += 1
+        remaining = scan_total - dev_scanned
+        width = len(str(scan_total))
+
+        print(
+            f"[INFO]  "
+            f"({dev_scanned:{width}d}/{scan_total:{width}d}) "
+            f"Remaining: {BLUE}{remaining:{width}d}{RESET}  |  "
+            f"{system_ip:15}  |  "
+            f"{hostname:25}"
+        )
+
+        url = build_full_interface_url(vmanage_host, system_ip)
+        resp = api_get_with_backoff(session, url)
+        payload = parse_response_json(resp, url, debug_once=(not printed_debug))
+
+        if payload is None:
+            dev_failed += 1
+            status = getattr(resp, "status_code", "n/a") if resp is not None else "n/a"
+            reason = getattr(resp, "reason", "") if resp is not None else ""
+            reason_part = f", reason={reason}" if reason else ""
+            fail_line = (
+                f"[{hostname} ({system_ip})] Failed to fetch/parse interface payload "
+                f"(status={status}{reason_part}) url={url}"
+            )
+            error_lines.append(fail_line)
+            printed_debug = True
+            continue
+
+        data = payload.get("data")
+        if not isinstance(data, list):
+            dev_failed += 1
+            fail_line = (
+                f"[{hostname} ({system_ip})] Unexpected JSON shape from interface endpoint "
+                f"(missing/invalid 'data' list) url={url}"
+            )
+            error_lines.append(fail_line)
+            if printed_debug:
+                print("[DEBUG] Unexpected JSON shape from interface endpoint.")
+                print(f"[DEBUG] URL: {url}")
+                print(json.dumps(payload, indent=2, default=str)[:1200], "\n")
+                printed_debug = True
+            continue
+
+        # DEBUG: Print ALL available interface fields once (toggle style kept)
+        if data and printed_debug:
+            print("\n[DEBUG] Available keys in interface record:\n")
+            keys = sorted(data[0].keys())
+            for k in keys:
+                print(f"  {k}")
+            print("\n[DEBUG] Sample values for each key:\n")
+            for k in keys:
+                print(f"  {k:25} = {data[0].get(k)}")
+            print("\n[DEBUG] End of interface field dump\n")
+            printed_debug = False
+
+        iface_seen += len(data)
+
+        for iface in data:
+
+            # ------------------------------------------------------
+            # -i / --ip flag → exclude interfaces without real IP
+            # ------------------------------------------------------
+            if ip:
+                ip_val = str(iface.get("ip-address", "")).strip()
+                if ip_val in ("0.0.0.0", "", "-", "None", "n/a"):
+                    continue
+
+            if interface_matches(iface, user_filters, relax):
+                matches.append({
+                    "hostname": hostname,
+                    "system_ip": system_ip,
+                    "iface": iface,
+                })
+
+    output_dir = Path("output") / "if_info"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    error_path = save_error_log(error_lines, output_dir, timestamp)
+    print(f"[INFO] Saved error log: {error_path}")
+
+    if not matches:
+        print("\n[INFO] No matching interfaces found.")
+        print_summary(
+            total_matches=0,
+            dev_scanned=dev_scanned,
+            dev_failed=dev_failed,
+            iface_seen=iface_seen,
+            user_filters=user_filters,
+        )
+        return
+
+    header = build_header()
+    sep = "-" * max(120, len(header))
+
+    print("\nMatched Interfaces\n------------------")
+    print(header)
+    print(sep)
+    for m in matches:
+        print(build_row(m["hostname"], m["system_ip"], m["iface"]))
+
+    print_summary(
+        total_matches=len(matches),
+        dev_scanned=dev_scanned,
+        dev_failed=dev_failed,
+        iface_seen=iface_seen,
+        user_filters=user_filters,
+    )
+
+    # ===================== Output =====================
+    if csv:
+        csv_path = save_matches_csv(matches, output_dir, timestamp)
+        print(f"[INFO] Saved CSV: {csv_path}")
+        print("\nDONE!\n")
+        return
+
+    # Default: Save one file per host (pretty formatted)
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for m in matches:
+        grouped.setdefault(m["hostname"], []).append(m)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for hostname, items in grouped.items():
+        safe_host = _safe_filename(hostname)
+        filename = output_dir / f"{safe_host}_if_info_{timestamp}.txt"
+
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(header + "\n")
+            f.write(sep + "\n")
+            for m in items:
+                f.write(build_row(m["hostname"], m["system_ip"], m["iface"]) + "\n")
+
+            if user_filters:
+                f.write("\nFilters: " + ", ".join(f"{k}={v}" for k, v in user_filters.items()) + "\n")
+            f.write(f"Total matches for host: {len(items)}\n")
+
+        print(f"[INFO] Saved: {filename}")
+
+    print("\nDONE!\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="vManage interface matcher (deviceId=device IP) with pretty output + per-host TXT or single CSV"
+    )
+    parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
+    parser.add_argument(
+        "-c", "--csv",
+        action="store_true",
+        help="Save ONE combined CSV (no per-host TXT files)"
+    )
+    parser.add_argument(
+        "-r", "--relax",
+        action="store_true",
+        help="Relax interface name match (substring instead of exact)"
+    )
+    parser.add_argument(
+        "-i", "--ip",
+        action="store_true",
+        help="Exclude interfaces with IP 0.0.0.0"
+    )
+    
+    args = parser.parse_args()
+
+    find_matching_interfaces( args.project.lower().strip(), csv=args.csv, relax=args.relax, ip=args.ip )
+
+
+if __name__ == "__main__":
+    main()

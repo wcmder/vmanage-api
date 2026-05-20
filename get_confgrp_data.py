@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+import os
+import csv
+import argparse
+import pathlib
+import time
+import datetime
+
+import sdwan_api
+from conf import PROJECT_CONFIG
+
+
+def _coalesce_group_list(groups_obj):
+    if isinstance(groups_obj, dict):
+        return groups_obj.get("items") or groups_obj.get("data") or []
+    return groups_obj or []
+
+
+def _is_missing_value(value):
+    return value is None or value == ""
+
+
+def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.05, template=False):
+    """
+    Inventory-free export for vManage 20.15+ UX 2.0:
+      - Membership: /v1/config-group/{id}/device/associate
+      - Variables : /v1/config-group/{id}/device/variables
+
+    Template mode:
+      - Write CSV with HEADERS ONLY
+      - Do NOT skip empty groups
+      - Headers come ONLY from deployed device variables
+      - Empty groups will have 'Device ID' only
+    """
+    outdir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now().strftime("%Y%m%d")
+
+    # 1) Fetch & sort groups
+    groups = sdwan_api.get_config_groups(session, vmanage_host)
+    groups = _coalesce_group_list(groups)
+    groups.sort(key=lambda g: (g.get("name") or g.get("id") or g.get("configGroupId") or g.get("uuid") or ""))
+
+    # 2) Prefetch membership & prep alignment
+    members_by_gid = {}
+    names_for_alignment = []
+    max_devices = 0
+
+    for g in groups:
+        gid = g.get("id") or g.get("configGroupId") or g.get("uuid")
+        name = g.get("name") or gid or ""
+        if not gid:
+            continue
+        if name_filter and name_filter not in name:
+            continue
+
+        members = sdwan_api.get_config_group_devices(session, vmanage_host, gid)
+        members_by_gid[gid] = {"name": name, "members": members}
+
+        safe_name = name.replace(os.sep, "_")
+        names_for_alignment.append(safe_name)
+        max_devices = max(max_devices, len(members or []))
+
+    maxlen = max((len(n) for n in names_for_alignment), default=0)
+    count_width = max(1, len(str(max_devices)))
+
+    HEADER_MAP = {
+        "system_ip": "System IP",
+        "host_name": "Host Name",
+        "site_id": "Site Id",
+        "ipv6_strict_control": "Dual Stack IPv6 Default",
+        "pseudo_commit_timer": "Rollback Timer (sec)",
+    }
+
+    written = skipped = total_devices = 0
+
+    # 3) Export per group
+    for g in groups:
+        gid = g.get("id") or g.get("configGroupId") or g.get("uuid")
+        name = g.get("name") or gid or ""
+        if not gid:
+            continue
+        if name_filter and name_filter not in name:
+            continue
+
+        cache = members_by_gid.get(gid, {})
+        members = cache.get("members") or []
+        safe_name = name.replace(os.sep, "_")
+
+        # Non-template mode: keep original skip behavior
+        if not members and not template:
+            print(f"SKIP : {safe_name.ljust(maxlen)} ({'0'.rjust(count_width)} devices)")
+            skipped += 1
+            continue
+
+        ordered_var_names = []
+        dev_vars = {}
+        seen = set()
+
+        # Only derive headers from actual devices
+        if members:
+            vars_resp = sdwan_api.get_config_group_device_variables(session, vmanage_host, gid) or {}
+
+            for d in (vars_resp.get("devices") or []):
+                dev_key = d.get("device-id")
+                if not dev_key:
+                    continue
+
+                vmap = {}
+                for v in (d.get("variables") or []):
+                    nm = v.get("name")
+                    if nm is None:
+                        continue
+                    val = v.get("value")
+                    if isinstance(val, list):
+                        val = ", ".join(str(item) for item in val)
+                    vmap[nm] = val
+                    if nm not in seen:
+                        ordered_var_names.append(nm)
+                        seen.add(nm)
+
+                dev_vars[dev_key] = vmap
+
+        # Build header
+        cols = ["Device ID"] + [HEADER_MAP.get(v, v) for v in ordered_var_names]
+
+        col7_var = ordered_var_names[5] if len(ordered_var_names) >= 6 else None
+        col8_var = ordered_var_names[6] if len(ordered_var_names) >= 7 else None
+
+        good = True
+
+        out = outdir / f"{safe_name}_{ts}.csv"
+        with out.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(cols)
+
+            if not template:
+                for m in members:
+                    dev_id = m.get("id", "")
+                    vmap = dev_vars.get(dev_id) or {}
+
+                    if col7_var and _is_missing_value(vmap.get(col7_var)):
+                        good = False
+                    if col8_var and _is_missing_value(vmap.get(col8_var)):
+                        good = False
+
+                    row = [dev_id] + [vmap.get(v, "") for v in ordered_var_names]
+                    w.writerow(row)
+
+        total_devices += len(members)
+        cnt = str(len(members)).rjust(count_width)
+        status = "TEMPLATE" if template else ("good" if good else "BAD")
+
+        print(f"SAVED: {safe_name.ljust(maxlen)} ({cnt} devices / {status})")
+        written += 1
+        time.sleep(sleep)
+
+    return {
+        "written": written,
+        "skipped": skipped,
+        "totalg": len(groups),
+        "totald": total_devices,
+    }
+
+
+def build_project_config(args):
+    proj = PROJECT_CONFIG.get(args.project)
+    if not proj:
+        raise SystemExit(
+            f"Unknown project: {args.project}. "
+            f"Available: {', '.join(PROJECT_CONFIG.keys())}"
+        )
+    return proj
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Export CSVs for UX 2.0 Configuration Groups (20.15+)")
+    ap.add_argument("-p", "--project", default="dos")
+    ap.add_argument("--name-contains")
+    ap.add_argument("--outdir", type=pathlib.Path,
+                    default=pathlib.Path("output") / "config_groups_csv")
+    ap.add_argument("-a", "--archive", action="store_true")
+    ap.add_argument("-t", "--template", action="store_true",
+                    help="Write headers-only CSVs; empty groups get Device ID only")
+    args = ap.parse_args()
+
+    cfg = build_project_config(args)
+    session, _ = sdwan_api.authenticate(cfg)
+    session.verify = False
+
+    if args.archive and args.outdir.exists():
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        archive_dir = pathlib.Path("output") / "config_groups_csv_archive" / ts
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        for f in args.outdir.glob("*.csv"):
+            target = archive_dir / f.name
+            f.replace(target)
+            print(f"Archived: {f.name} -> {archive_dir}")
+
+    res = export_all_groups(
+        session=session,
+        vmanage_host=cfg["vmanage_host"],
+        outdir=args.outdir,
+        name_filter=args.name_contains,
+        template=args.template,
+    )
+
+    print(
+        f"\nSummary: {res['written']} CSV saved, "
+        f"{res['skipped']} empty group skipped, "
+        f"{res['totalg']} config groups, "
+        f"{res['totald']} devices"
+    )
+    print(f"\nDONE! see folder -> {args.outdir}\n")
+
+
+if __name__ == "__main__":
+    main()

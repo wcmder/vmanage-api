@@ -1,0 +1,645 @@
+import requests
+import urllib3
+import getpass
+import keyring
+import time
+import json
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set
+
+def _looks_like_html(resp) -> bool:
+    ct = (resp.headers.get("Content-Type") or "").lower()
+    if "text/html" in ct:
+        return True
+    head = (resp.text or "")[:200].lower()
+    return "<html" in head or "<!doctype html" in head
+
+
+def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeout=60):
+    """
+    Returns a Response object except on connection-level exceptions.
+    Retries only on 429. Final 429 Response is returned after max_retries.
+    """
+    delay = backoff_factor
+    last_resp = None
+
+    for attempt in range(max_retries):
+        try:
+            resp = session.get(
+                url,
+                verify=False,
+                timeout=timeout,
+                allow_redirects=False,   # important for vManage auth redirects
+            )
+            last_resp = resp
+        except Exception as e:
+            print(f"[WARN] Request error for {url}: {e}")
+            return None
+
+        # If we get redirected or HTML, it's often "not authenticated" in 20.18
+        # (You can choose to treat it as a hard failure here or let callers decide.)
+        if resp.status_code in (301, 302, 303, 307, 308) or _looks_like_html(resp):
+            # Return it so caller can print body / decide, but it's now detectable.
+            return resp
+
+        if resp.status_code == 429:
+            print(f"[WARN] 429 Too Many Requests for {url} - retry {attempt+1}/{max_retries} after {delay}s")
+            time.sleep(delay)
+            delay *= 2
+            continue
+
+        return resp
+
+    return last_resp
+
+
+def _is_html(resp: requests.Response) -> bool:
+    ct = (resp.headers.get("Content-Type") or "").lower()
+    if "text/html" in ct:
+        return True
+    head = (resp.text or "")[:200].lower()
+    return "<html" in head or "<!doctype html" in head
+
+
+@dataclass
+class AuthResult:
+    ok: bool
+    should_fallback: bool
+    reason: str
+    status_code: Optional[int] = None
+
+def _jwt_login(
+    s: requests.Session,
+    base: str,
+    username: str,
+    password: str,
+    verify: bool,
+    duration: int = 1800,
+) -> AuthResult:
+    url = f"{base.rstrip('/')}/jwt/login"
+
+    try:
+        r = s.post(
+            url,
+            json={"username": username, "password": password, "duration": duration},
+            headers={"Content-Type": "application/json"},
+            verify=verify,
+            timeout=30,
+            allow_redirects=False,
+        )
+    except requests.RequestException as e:
+        return AuthResult(False, False, f"request exception: {e}")
+
+    sc = r.status_code
+    head = (r.text or "").lower()[:200]
+
+    # Not supported on older vManage
+    if sc in (404, 405):
+        return AuthResult(False, True, "JWT endpoint not supported (404/405)", sc)
+
+    # Wrong creds / MFA / forbidden: DO NOT FALL BACK or you'll burn more attempts
+    if sc in (401, 403):
+        return AuthResult(False, False, "JWT rejected (likely bad creds/PIN or forbidden)", sc)
+
+    # If HTML, you're likely hitting GUI/SSO/proxy. You may choose fallback, but it's risky for lockouts.
+    if "<html" in head:
+        return AuthResult(False, False, "JWT returned HTML (likely wrong endpoint/SSO/proxy) - not falling back to avoid lockout", sc)
+
+    if sc != 200:
+        # Unknown failure. Safer to NOT fallback automatically.
+        return AuthResult(False, False, f"JWT unexpected status {sc} - not falling back to avoid lockout", sc)
+
+    try:
+        j = r.json()
+    except Exception:
+        return AuthResult(False, False, "JWT response not JSON - not falling back to avoid lockout", sc)
+
+    token = j.get("access_token") or j.get("token") or j.get("accessToken")
+    if not token:
+        return AuthResult(False, False, f"JWT token missing in JSON - not falling back. keys={list(j.keys())}", sc)
+
+    s.headers.update({"Authorization": f"Bearer {token}"})
+    csrf = j.get("csrf")
+    if csrf:
+        s.headers["X-XSRF-TOKEN"] = csrf
+    return AuthResult(True, False, "JWT success", sc)
+
+def _session_login_and_xsrf(s: requests.Session, base: str, username: str, password: str, verify: bool) -> None:
+    # 1) Login
+    try:
+        r = s.post(
+            f"{base}/j_security_check",
+            data={"j_username": username, "j_password": password},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            verify=verify,
+            timeout=30,
+            allow_redirects=False,
+        )
+    except requests.RequestException as e:
+        raise SystemExit(f"[ERROR] Session login request failed: {e}")
+
+    # Some setups return 200/302 but still not actually authenticated for dataservice.
+    if "JSESSIONID" not in s.cookies.get_dict():
+        snippet = (r.text or "")[:250].replace("\n", " ")
+        raise SystemExit(f"[ERROR] Session login failed (no JSESSIONID). status={r.status_code} body~={snippet}")
+
+    # 2) Get XSRF token (use json=true, handle redirects explicitly)
+    try:
+        t = s.get(
+            f"{base}/dataservice/client/token?json=true",
+            verify=verify,
+            timeout=30,
+            allow_redirects=False,
+        )
+    except requests.RequestException as e:
+        raise SystemExit(f"[ERROR] Failed to get XSRF token: {e}")
+
+    if t.status_code != 200 or _is_html(t):
+        loc = t.headers.get("Location", "")
+        snippet = (t.text or "")[:250].replace("\n", " ")
+        raise SystemExit(
+            f"[ERROR] Failed to get XSRF token. status={t.status_code} "
+            f"location={loc} body~={snippet}"
+        )
+
+    # token can be {"token":"..."} or plain text depending on build
+    try:
+        xsrf = t.json().get("token")
+    except Exception:
+        xsrf = t.text.strip()
+
+    if not xsrf:
+        snippet = (t.text or "")[:250].replace("\n", " ")
+        raise SystemExit(f"[ERROR] XSRF token missing/invalid. body~={snippet}")
+
+    s.headers["X-XSRF-TOKEN"] = xsrf
+    #s.headers["Accept"] = "*/*"
+
+def authenticate(project_config):
+    base = project_config["vmanage_host"].rstrip("/")
+    keyring_service = project_config["keyring_service"]
+    keyring_id = project_config["keyring_id"]
+    requires_pin = project_config.get("requires_pin", False)
+
+    print(f"\nCredential for {base} ({keyring_id}):\n")
+
+    secret = keyring.get_password(keyring_service, keyring_id)
+    if not secret:
+        raise SystemExit(f"[ERROR] No keyring secret found for service '{keyring_service}' and user '{keyring_id}'")
+
+    pin = getpass.getpass(keyring_id + " Okta pin: ") if requires_pin else ""
+    password = secret + pin
+
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    verify = False
+    jwt_duration = int(project_config.get("jwt_duration", 1800))
+
+    s = requests.Session()
+    s.headers.update({"User-Agent": "sdwan-api/compat"})
+
+    # Try JWT first (20.18.1+). Docs: JWT supported starting 20.18.1.  
+    res = _jwt_login(s, base, keyring_id, password, verify, duration=jwt_duration)
+    if res.ok:
+        print("Authenticated via JWT.")
+    else:
+        print(f"[JWT] {res.reason} (status={res.status_code})")
+        if not res.should_fallback:
+            raise SystemExit("[ERROR] Authentication failed (not attempting fallback to avoid lockout).")
+        _session_login_and_xsrf(s, base, keyring_id, password, verify)
+        print("[XSRF] Authenticated via session (JSESSIONID + XSRF).")
+
+    # Test device list
+    try:
+        r = s.get(f"{base}/dataservice/device", verify=verify, timeout=30, allow_redirects=False)
+    except requests.RequestException as e:
+        raise SystemExit(f"[ERROR] /dataservice/device request failed: {e}")
+    if r.status_code != 200 or _is_html(r):
+        loc = r.headers.get("Location", "")
+        snippet = (r.text or "")[:250].replace("\n", " ")
+        raise SystemExit(f"[ERROR] /dataservice/device failed. status={r.status_code} location={loc} body~={snippet}")
+
+    devices = r.json().get("data", [])
+    return s, devices
+
+
+def prompt_for_system_ip_filter(devices: List[Dict[str, Any]]) -> Optional[Set[str]]:
+    filter_input = input(
+        "Enter comma-separated system IPs to include (leave blank for all): "
+    ).strip()
+
+    filtered_sys_ips = set(ip.strip() for ip in filter_input.split(",")) if filter_input else None
+
+    if filtered_sys_ips:
+        print(f"[INFO] Filtering to {len(filtered_sys_ips)} system IP(s)\n")
+        known_ips = {d.get("system-ip") for d in devices if d.get("system-ip")}
+        invalid = filtered_sys_ips - known_ips
+        if invalid:
+            print(f"[WARN] These system IP(s) were not found in /device: {sorted(invalid)}\n")
+    else:
+        print("[INFO] No filter entered -> scanning ALL devices\n")
+
+    return filtered_sys_ips
+
+def get_omp_routes(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/omp/routes/received?deviceId={system_ip}"
+    resp = api_get_with_backoff(session, url, timeout=90)
+
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch OMP routes for {system_ip}: {resp.status_code}\n{resp.text}")
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"\nInvalid JSON received from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+
+    return data["data"]
+
+def get_bfd_sessions(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/bfd/sessions?deviceId={system_ip}"
+    #resp = session.get(url, verify=False)
+    resp = api_get_with_backoff(session, url, timeout=90)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch BFD sessions for {system_ip}: {resp.status_code}\n{resp.text}")
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"Invalid JSON from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"Missing 'data' field in BFD response from {system_ip}")
+
+    return data["data"]
+
+def get_bgp_routes(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/bgp/routes?deviceId={system_ip}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch BGP routes for {system_ip}: {resp.status_code}\n{resp.text}")
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"\nInvalid JSON received from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+
+    return data["data"]
+
+def get_eigrp_routes(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/eigrp/route?deviceId={system_ip}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch EIGRP routes for {system_ip}: {resp.status_code}\n{resp.text}")
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"\nInvalid JSON received from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+
+    return data["data"]
+
+def get_ctl_cx(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/control/connections?deviceId={system_ip}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch Control Connections for {system_ip}: {resp.status_code}\n{resp.text}")
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"\nInvalid JSON received from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+
+    return data["data"]
+
+
+def get_orchestrator_cx(session, system_ip, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/orchestrator/connections?deviceId={system_ip}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch Orchestrator Connections for {system_ip}: "
+            f"{resp.status_code}\n{resp.text}"
+        )
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"\nInvalid JSON received from {system_ip}")
+
+    if "data" not in data:
+        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+
+    return data["data"]
+
+
+def get_tasks(session, vmanage_host):
+    url = f"{vmanage_host}/dataservice/device/action/status/tasks"
+    resp = session.get(url, verify=False)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch tasks. HTTP {resp.status_code}: {resp.text}")
+    #print("\n")
+    #print(resp.url)
+    #print(resp.json())
+    return resp.json().get('runningTasks', [])
+
+
+def reboot_devices(session, devices: List[Dict[str, Any]], vmanage_host: str) -> str:
+    """
+    Reboot one or more devices via:
+        POST /dataservice/device/action/reboot
+
+    Cisco's reboot payload expects:
+      - action: "reboot"
+      - deviceType: one type per request (for example "vedge")
+      - devices: [{deviceIP, deviceId}]
+
+    This helper only supports a single device personality per call.
+    """
+    if not devices:
+        raise Exception("No devices provided for reboot.")
+
+    payload_devices = []
+    personality = None
+
+    for device in devices:
+        system_ip = device.get("system-ip")
+        device_id = device.get("uuid") or device.get("deviceId")
+        device_personality = (device.get("personality") or "").strip().lower()
+        hostname = device.get("host-name", "unknown")
+
+        if not system_ip:
+            raise Exception(f"Device {hostname} has no system-ip.")
+        if not device_id:
+            raise Exception(f"Device {hostname} ({system_ip}) has no uuid/deviceId.")
+        if not device_personality:
+            raise Exception(f"Device {hostname} ({system_ip}) has no personality.")
+
+        if personality is None:
+            personality = device_personality
+        elif personality != device_personality:
+            raise Exception(
+                f"Mixed device personalities are not supported in one reboot request: "
+                f"{personality} vs {device_personality}"
+            )
+
+        payload_devices.append(
+            {
+                "deviceIP": system_ip,
+                "deviceId": device_id,
+            }
+        )
+
+    url = f"{vmanage_host.rstrip('/')}/dataservice/device/action/reboot"
+    payload = {
+        "action": "reboot",
+        "deviceType": personality,
+        "devices": payload_devices,
+    }
+
+    try:
+        resp = session.post(
+            url,
+            json=payload,
+            verify=False,
+            timeout=90,
+            allow_redirects=False,
+        )
+    except Exception as e:
+        raise Exception(f"Request error during reboot: {e}")
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to request reboot. HTTP {resp.status_code}: "
+            f"{resp.text[:500]}"
+        )
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"Invalid JSON returned from reboot API: {resp.text[:500]}")
+
+    task_id = data.get("id")
+    if not task_id:
+        raise Exception(
+            "Reboot API response missing task id: "
+            f"{json.dumps(data)[:500]}"
+        )
+
+    return task_id
+
+# === UX 2.0 Configuration Group helper APIs (Cisco SD-WAN vManage 20.15+) ===
+
+def get_config_groups(session, vmanage_host):
+    """
+    Return all UX 2.0 configuration groups.
+    Response shape (varies by version): usually {'items': [...]} or list.
+    """
+    url = f"{vmanage_host}/dataservice/v1/config-group"
+    #resp = session.get(url, verify=False)
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch configuration groups. HTTP {resp.status_code}: {resp.text}")
+    data = resp.json()
+    if isinstance(data, dict):
+        return data.get("items") or data.get("data") or []
+    #print(data)
+    return data or []
+
+
+def get_config_group_devices(session, vmanage_host, config_group_id):
+    """
+    Return full device association objects for a configuration group (20.15+).
+    Each item provides 'id' (Device ID) and 'deviceIP' (system-ip).
+    """
+    url = f"{vmanage_host}/dataservice/v1/config-group/{config_group_id}/device/associate"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch device associations for configuration group {config_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    data = resp.json()
+    if isinstance(data, dict):
+        return data.get("devices") or data.get("items") or data.get("data") or []
+    return data or []
+
+
+def get_config_group_device_variables(session, vmanage_host, config_group_id):
+    """Return per-device variable values for a configuration group."""
+    url = f"{vmanage_host}/dataservice/v1/config-group/{config_group_id}/device/variables"
+    resp = api_get_with_backoff(session, url)
+    
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch device variables for configuration group {config_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    #print(resp.json())
+    return resp.json()
+
+
+def get_ios_conf(session, device_uuid, vmanage_host):
+    """
+    Fetch IOS-XE SD-WAN running config ('show running-config') by device UUID.
+    """
+    url = f"{vmanage_host}/dataservice/v1/device/runningIosCliConfig/{device_uuid}"
+    resp = api_get_with_backoff(session, url)
+
+    # At this point resp is always a Response (or an exception was raised earlier)
+    if resp.status_code != 200:
+        try:
+            err_data = resp.json()
+        except ValueError:
+            err_data = resp.text
+
+        raise Exception(
+            f"Failed to fetch running config for {device_uuid}: "
+            f"HTTP {resp.status_code} - {err_data}"
+        )
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(
+            f"Invalid JSON received for {device_uuid}: {resp.text[:200]}"
+        )
+
+    # vManage may return an "error" object instead of CLI config
+    if isinstance(data, dict) and "error" in data:
+        err = data["error"]
+        if isinstance(err, dict):
+            details = err.get("details") or err.get("message") or str(err)
+        else:
+            details = str(err)
+        raise Exception(
+            f"vManage error for {device_uuid}: {details}"
+        )
+
+    field = "runningIosCliConfig"
+    if field not in data:
+        raise Exception(
+            f"Missing '{field}' field in response for {device_uuid}. "
+            f"Raw data: {str(data)[:200]}"
+        )
+
+    return data[field]
+
+
+def get_rendered_conf(session, uuid, vmanage_host):
+    url = f"{vmanage_host}/dataservice/template/config/running/{uuid}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        # Try to surface useful details from JSON error if present
+        try:
+            err_data = resp.json()
+        except ValueError:
+            err_data = resp.text
+
+        raise Exception(
+            f"Failed to fetch running config for {uuid}: "
+            f"HTTP {resp.status_code} - {err_data}"
+        )
+
+    try:
+        data = resp.json()
+    except ValueError:
+        raise Exception(f"Invalid JSON received for {uuid}: {resp.text[:200]}")
+
+    # Some vManage responses use an "error" object instead of config
+    if isinstance(data, dict) and "error" in data:
+        raise Exception(
+            f"vManage error for {uuid}: {data['error']}"
+        )
+
+    if "config" not in data:
+        raise Exception(
+            f"Missing 'config' field in response for {uuid}. "
+            f"Raw data: {str(data)[:200]}"
+        )
+
+    return data["config"]
+
+
+def get_device_config(session, base_url, device,
+                      max_retries=5, backoff_factor=1.0):
+    """
+    Fetch device running configuration using:
+        GET /dataservice/device/config?deviceId=<deviceId>
+
+    Note: In the vManage API, `deviceId` is defined as a list-type parameter,
+    but we just pass a single deviceId per call:
+        ?deviceId=<single-id>
+
+    Args:
+        session: Authenticated requests.Session to vManage.
+        base_url: e.g. "https://vmanage.example.com"
+        device: dict from /dataservice/device (must contain deviceId).
+        max_retries: Backoff retry count for HTTP 429.
+        backoff_factor: Initial backoff delay in seconds.
+
+    Returns:
+        str: Running configuration as plain text.
+
+    Raises:
+        Exception: if the request fails.
+    """
+
+    device_id = device.get("deviceId")
+    hostname  = device.get("host-name", "unknown")
+    system_ip = device.get("system-ip", "unknown")
+    model     = (device.get("device-model") or "").upper()
+
+    if not device_id:
+        raise Exception(f"Device {hostname} ({system_ip}) has no deviceId")
+
+    # /dataservice/device/config expects deviceId as query param, not in the path
+    path = "/dataservice/device/config"
+    url  = f"{base_url}{path}?deviceId={device_id}"
+
+    print(f"[INFO] Fetching config for {hostname} ({system_ip}, {model})")
+    print(f"[INFO] URL: {url}")
+    
+    #Temporarily override Accept header
+    #original_accept = session.headers.get("Accept")
+    #session.headers["Accept"] = "text/plain"
+
+    try:
+        resp = api_get_with_backoff(
+            session,
+            url,
+            max_retries=max_retries,
+            backoff_factor=backoff_factor,
+        )
+    except Exception as e:
+        raise Exception(
+            f"Request error fetching config for {hostname} ({system_ip}): {e}"
+        )
+
+    if not resp.ok:
+        raise Exception(
+            f"HTTP {resp.status_code} for {hostname} ({system_ip}): {resp.text}"
+        )
+
+    # This endpoint returns raw config text, not JSON
+    return resp.text
