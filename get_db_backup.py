@@ -32,7 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(PROJECT_ROOT))
 #print(f"[INFO] PROJECT_ROOT={PROJECT_ROOT}")
 
-from Py_ssh.pyssh import run_batch, _print_summary  # type: ignore
+from Py_ssh.py_ssh import run_batch, _print_summary  # type: ignore
 
 
 # Matches real vManage output:
