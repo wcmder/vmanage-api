@@ -118,24 +118,22 @@ this gets the SPI remaining lifetime
 flags
 1. -p project, default to dos
 2. --hours, look back this many hours, default 24
-3. --page-size, number of events to request, default 100
-4. --all-event-types, print the full vManage event-type reference before the custom menu
-5. --raw, print the full raw JSON for each returned event
-6. --current-fib, after FIB events, fetch current FIB table for the selected device
-7. --vpn-id, VPN/VRF ID for --current-fib
-8. --prefix, prefix filter for --current-fib
-9. --fib-limit, maximum current FIB rows to print, default 50
+3. --minutes / --mintues, look back this many minutes, overrides --hours
+4. --page-size, number of events to request, default 100
+5. --all-event-types, print the full vManage event-type reference before the custom menu
+6. --raw, print the full raw JSON for each returned event
+7. --out, save event response JSON per host to output/hostname_event_type_xhrs_timestamp.json or output/hostname_event_type_xmins_timestamp.json
 note:
-normal run prompts for system_ip and then shows a custom FIB-focused event menu:
-   fib-update
-   fib-updates
-   route-install-fail
+normal run prompts for comma-separated system_ip(s) and then shows a custom event menu:
+   bfd-state-change
+   interface-state-change
+   control-connection-state-change
 example:
    env-csdwanapi/bin/python ./get_event.py -p dos
+   env-csdwanapi/bin/python ./get_event.py -p dos --minutes 30
    env-csdwanapi/bin/python ./get_event.py -p dos --raw
-   env-csdwanapi/bin/python ./get_event.py -p dos --current-fib --vpn-id 10 --prefix 0.0.0.0/0
-FIB events only report update time and do not include the changed route prefix/detail.
-Use --current-fib to pull current FIB state from /dataservice/device/ip/fib.
+   env-csdwanapi/bin/python ./get_event.py -p dos --out
+saved JSON formats entry_time and statcycletime as readable time strings.
 
 
 #-- speed_test --#
