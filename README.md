@@ -80,6 +80,24 @@ flags
 2. -a archive, move csv to archive folder
 
 
+#--- update_confgrp ---
+flags
+1. -p project, default to dos
+2. --group, only process one config-group name from conf.py under the selected project
+3. --yes, skip confirmation prompt
+4. --dry-run, build and print payloads without PUT/deploy
+note:
+conf.py confgrps is project-scoped:
+   confgrps = {
+       "project_name": {
+           "config_group_name": [
+               {"device-id": "...", "variable_name": "value"}
+           ]
+       }
+   }
+default project is dos; add confgrps["dos"] or use -p to select a project listed under confgrps.
+
+
 #--- device_info ---
 flags
 1. -p project, default to dos

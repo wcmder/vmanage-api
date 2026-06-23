@@ -35,6 +35,20 @@ def _updates_only(update):
     return {k: v for k, v in update.items() if k not in DEVICE_ID_KEYS}
 
 
+def _project_confgrps(project):
+    if project not in confgrps:
+        valid_projects = ", ".join(sorted(confgrps)) or "none"
+        raise Exception(
+            f"Project '{project}' is not listed in conf.py confgrps. "
+            f"Add confgrps['{project}'] or select one of: {valid_projects}"
+        )
+
+    project_groups = confgrps[project]
+    if not isinstance(project_groups, dict):
+        raise Exception(f"conf.py confgrps['{project}'] must be a dictionary of config-group names")
+    return project_groups
+
+
 def _response_json(resp, label):
     try:
         return resp.json()
@@ -148,15 +162,24 @@ def main():
         print(f"[ERROR] Unknown project '{project}'. Valid options: {', '.join(PROJECT_CONFIG.keys())}")
         return
 
-    wanted = confgrps
+    try:
+        project_confgrps = _project_confgrps(project)
+    except Exception as e:
+        print(f"[ERROR] {e}")
+        return
+
+    wanted = project_confgrps
     if args.group:
-        if args.group not in confgrps:
-            print(f"[ERROR] Config group '{args.group}' is not listed in conf.py confgrps")
+        if args.group not in project_confgrps:
+            print(
+                f"[ERROR] Config group '{args.group}' is not listed in "
+                f"conf.py confgrps['{project}']"
+            )
             return
-        wanted = {args.group: confgrps[args.group]}
+        wanted = {args.group: project_confgrps[args.group]}
 
     if not wanted:
-        print("[ERROR] No config-group variable updates found in conf.py confgrps")
+        print(f"[ERROR] No config-group variable updates found in conf.py confgrps['{project}']")
         return
 
     config = PROJECT_CONFIG[project]
