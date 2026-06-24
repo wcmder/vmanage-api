@@ -121,7 +121,7 @@ these timers are not for sftp copy cmd
    initial_wait=5,      5 sec wait for banner message
    idle_quiet=180,      3 mins timeout if no output byte received
    per_cmd_timeout=600, 6 mins timeout per cmd
-PIN is not supported -
+PIN is not supported yet, ssh (requires Py_ssh) and scp use the same credentail
    python get_db_backup.py -p dos_admin
 
 
