@@ -328,8 +328,6 @@ def main():
     parser.add_argument("--hours", type=int, default=24, help="Look back this many hours (default: 24)")
     parser.add_argument(
         "--minutes",
-        "--mintues",
-        dest="minutes",
         type=int,
         help="Look back this many minutes; overrides --hours",
     )

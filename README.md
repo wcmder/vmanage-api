@@ -136,7 +136,7 @@ this gets the SPI remaining lifetime
 flags
 1. -p project, default to dos
 2. --hours, look back this many hours, default 24
-3. --minutes / --mintues, look back this many minutes, overrides --hours
+3. --minutes, look back this many minutes, overrides --hours
 4. --page-size, number of events to request, default 100
 5. --all-event-types, print the full vManage event-type reference before the custom menu
 6. --raw, print the full raw JSON for each returned event
@@ -158,7 +158,7 @@ saved JSON formats entry_time and statcycletime as readable time strings.
 flags
 1. -p project, default to dos
 2. --hours, look back this many hours, default 24
-3. --minutes / --mintues, look back this many minutes, overrides --hours
+3. --minutes, look back this many minutes, overrides --hours
 4. --detail, use detail tunnel stats instead of summary
 5. --out, save CSV per local hostname to output/hostname_approute_stat.csv
 note:
