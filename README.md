@@ -163,6 +163,7 @@ flags
 5. --out, save CSV per local hostname to output/hostname_approute_stat.csv
 note:
 normal run prompts for comma-separated system IPs, or blank for all devices.
+then prompts for comma-separated remote hostname filters; partial match is ok, blank for all.
 minutes uses a between time filter because stats APIs do not support last_n_minutes.
 default summary pulls app-route tunnel summary rows from:
    /statistics/approute/device/tunnel/summary

@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import time
 from datetime import datetime
 
@@ -12,6 +13,10 @@ from sdwan_api import authenticate, prompt_for_system_ip_filter
 
 APPROUTE_TUNNEL_SUMMARY_ENDPOINT = "/dataservice/statistics/approute/device/tunnel/summary"
 APPROUTE_TUNNEL_DETAIL_ENDPOINT = "/dataservice/statistics/approute/device/tunnels"
+TUNNEL_NAME_RE = re.compile(
+    r"^(?P<local_ip>\d+\.\d+\.\d+\.\d+):(?P<local_color>.+)-"
+    r"(?P<remote_ip>\d+\.\d+\.\d+\.\d+):(?P<remote_color>.+)$"
+)
 
 
 def format_time(value):
@@ -98,6 +103,14 @@ def row_value(row, key):
     return value
 
 
+def prompt_remote_hostname_filter():
+    value = input("\nEnter comma-separated remote hostname (partial ok, blank for all): ").strip()
+    filters = [item.strip().lower() for item in value.split(",") if item.strip()]
+    if filters:
+        print(f"[INFO] Filtering remote hostname by: {', '.join(filters)}")
+    return filters
+
+
 def response_rows(data):
     rows = data
     if isinstance(data, dict):
@@ -150,9 +163,19 @@ def translate_tunnel_endpoint(endpoint, hostname_by_system_ip):
     return f"{hostname}:{color}"
 
 
+def parse_tunnel_name(tunnel_name):
+    match = TUNNEL_NAME_RE.match(str(tunnel_name))
+    if not match:
+        return None
+    return match.groupdict()
+
+
 def system_ip_from_tunnel_name(tunnel_name):
-    tunnel_name = str(tunnel_name)
-    local_endpoint = tunnel_name.split("-", 1)[0]
+    parsed = parse_tunnel_name(tunnel_name)
+    if parsed:
+        return parsed["local_ip"]
+
+    local_endpoint = str(tunnel_name).split("-", 1)[0]
     return local_endpoint.split(":", 1)[0]
 
 
@@ -169,13 +192,21 @@ def endpoint_from_fields(row, system_ip_key, color_key, hostname_by_system_ip):
 
 
 def translate_tunnel_name(tunnel_name, hostname_by_system_ip):
-    tunnel_name = str(tunnel_name)
-    endpoints = tunnel_name.split("-", 1)
-    if len(endpoints) != 2:
-        return tunnel_name, "N/A"
+    parsed = parse_tunnel_name(tunnel_name)
+    if not parsed:
+        tunnel_name = str(tunnel_name)
+        endpoints = tunnel_name.split("-", 1)
+        if len(endpoints) != 2:
+            return tunnel_name, "N/A"
 
-    local = translate_tunnel_endpoint(endpoints[0], hostname_by_system_ip)
-    remote = translate_tunnel_endpoint(endpoints[1], hostname_by_system_ip)
+        local = translate_tunnel_endpoint(endpoints[0], hostname_by_system_ip)
+        remote = translate_tunnel_endpoint(endpoints[1], hostname_by_system_ip)
+        return local, remote
+
+    local_hostname = hostname_by_system_ip.get(parsed["local_ip"], parsed["local_ip"])
+    remote_hostname = hostname_by_system_ip.get(parsed["remote_ip"], parsed["remote_ip"])
+    local = f"{local_hostname}:{parsed['local_color']}"
+    remote = f"{remote_hostname}:{parsed['remote_color']}"
     return local, remote
 
 
@@ -199,7 +230,6 @@ def summary_output_rows(data, hostname_by_system_ip):
                 "local_system_ip": system_ip_from_tunnel_name(row_value(row, "name")),
                 "local": local,
                 "remote": remote,
-                "total_pks": row_value(row, "total"),
                 "loss_pct": row_value(row, "loss_percentage"),
                 "latency_ms": row_value(row, "latency"),
                 "jitter_ms": row_value(row, "jitter"),
@@ -234,14 +264,34 @@ def detail_output_rows(data, hostname_by_system_ip):
     return output_rows
 
 
+def filter_remote_rows(rows, remote_filters):
+    if not remote_filters:
+        return rows
+
+    return [
+        row
+        for row in rows
+        if any(remote_filter in str(row.get("remote", "")).lower() for remote_filter in remote_filters)
+    ]
+
+
+def dynamic_column_width(rows, key, header):
+    longest_value = max(
+        [len(str(row.get(key, ""))) for row in rows] + [len(header)]
+    )
+    return longest_value + 3
+
+
 def print_tunnel_summary(rows):
 
     print(f"\n[INFO] Retrieved {len(rows)} app-route tunnel summary row(s)")
     if not rows:
         return
+    local_width = dynamic_column_width(rows, "local", "Local")
+    remote_width = dynamic_column_width(rows, "remote", "Remote")
 
     header = (
-        f"{'Local':32} {'Remote':32} {'Total(pks)':>10} {'Loss(%)':>8} {'Latency(ms)':>12} "
+        f"{'Local':{local_width}} {'Remote':{remote_width}} {'Loss(%)':>8} {'Latency(ms)':>12} "
         f"{'Jitter(ms)':>11} {'RX Octets':>12} {'TX Octets':>12} {'Class':18}"
     )
     print("\n" + header)
@@ -249,9 +299,8 @@ def print_tunnel_summary(rows):
 
     for row in rows:
         print(
-            f"{row['local'][:32]:32} "
-            f"{row['remote'][:32]:32} "
-            f"{str(row['total_pks']):>10} "
+            f"{row['local']:{local_width}} "
+            f"{row['remote']:{remote_width}} "
             f"{str(row['loss_pct']):>8} "
             f"{str(row['latency_ms']):>12} "
             f"{str(row['jitter_ms']):>11} "
@@ -266,9 +315,11 @@ def print_tunnel_detail(rows):
     print(f"\n[INFO] Retrieved {len(rows)} app-route tunnel detail row(s)")
     if not rows:
         return
+    local_width = dynamic_column_width(rows, "local", "Local")
+    remote_width = dynamic_column_width(rows, "remote", "Remote")
 
     header = (
-        f"{'Entry Time':19} {'Local':32} {'Remote':32} {'FEC R/T':>9} {'State':8} "
+        f"{'Entry Time':19} {'Local':{local_width}} {'Remote':{remote_width}} {'FEC R/T':>9} {'State':8} "
         f"{'Total(pks)':>10} {'Loss(pks)':>10} {'Latency(ms)':>12} {'Jitter(ms)':>11}"
     )
     print("\n" + header)
@@ -277,8 +328,8 @@ def print_tunnel_detail(rows):
     for row in rows:
         print(
             f"{row['entry_time']:19} "
-            f"{row['local'][:32]:32} "
-            f"{row['remote'][:32]:32} "
+            f"{row['local']:{local_width}} "
+            f"{row['remote']:{remote_width}} "
             f"{row['fec_r_t'][:9]:>9} "
             f"{str(row['state'])[:8]:8} "
             f"{str(row['total_pks']):>10} "
@@ -371,6 +422,7 @@ def main():
         session, devices = authenticate(config)
         hostname_by_system_ip = build_hostname_map(devices)
         system_ip_filter = prompt_for_system_ip_filter(devices)
+        remote_filters = prompt_remote_hostname_filter()
         if system_ip_filter:
             system_ips = sorted(system_ip_filter)
         else:
@@ -396,6 +448,7 @@ def main():
         )
         if args.detail:
             output_rows = detail_output_rows(data, hostname_by_system_ip)
+            output_rows = filter_remote_rows(output_rows, remote_filters)
             print_tunnel_detail(output_rows)
             fieldnames = [
                 "entry_time",
@@ -410,11 +463,11 @@ def main():
             ]
         else:
             output_rows = summary_output_rows(data, hostname_by_system_ip)
+            output_rows = filter_remote_rows(output_rows, remote_filters)
             print_tunnel_summary(output_rows)
             fieldnames = [
                 "local",
                 "remote",
-                "total_pks",
                 "loss_pct",
                 "latency_ms",
                 "jitter_ms",
