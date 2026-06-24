@@ -154,6 +154,27 @@ example:
 saved JSON formats entry_time and statcycletime as readable time strings.
 
 
+#--- get_stats_approute ---
+flags
+1. -p project, default to dos
+2. --hours, look back this many hours, default 24
+3. --minutes / --mintues, look back this many minutes, overrides --hours
+4. --detail, use detail tunnel stats instead of summary
+5. --out, save CSV per local hostname to output/hostname_approute_stat.csv
+note:
+normal run prompts for comma-separated system IPs, or blank for all devices.
+minutes uses a between time filter because stats APIs do not support last_n_minutes.
+default summary pulls app-route tunnel summary rows from:
+   /statistics/approute/device/tunnel/summary
+detail pulls app-route tunnel detail rows from:
+   /statistics/approute/device/tunnels
+example:
+   env-csdwanapi/bin/python ./get_stats_approute.py -p dos
+   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --minutes 30
+   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --detail
+   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --detail --out
+
+
 #-- speed_test --#
 flags
 1. -p project, default to dos
