@@ -53,6 +53,18 @@ def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeou
     return last_resp
 
 
+def prompt_repeat(message="\nRepeat? (y/N): "):
+    answer = input(message).strip().lower()
+    return answer in ("y", "yes")
+
+
+def run_loop(run_once, enabled, repeat_message="\nRepeat? (y/N): "):
+    while True:
+        run_once()
+        if not enabled or not prompt_repeat(repeat_message):
+            break
+
+
 def _is_html(resp: requests.Response) -> bool:
     ct = (resp.headers.get("Content-Type") or "").lower()
     if "text/html" in ct:

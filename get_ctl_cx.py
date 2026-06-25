@@ -1,7 +1,7 @@
 import os
 import json
 from datetime import datetime
-from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx
+from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx, run_loop
 from conf import PROJECT_CONFIG
 import argparse
 
@@ -10,29 +10,30 @@ GREEN = "\033[32m"
 RED = "\033[31m"
 RESET = "\033[0m"
 
-def main():
-    parser = argparse.ArgumentParser(description="Fetch Control Connections from vManage")
-    parser.add_argument("-p", "--project", default="dos", help="Project name (e.g., darpa or dos, default: dos)")
-    parser.add_argument("-c", "--controllers", action="store_true", help="Only get the controllers state")
-    args = parser.parse_args()    
 
-    project = args.project.strip().lower()
-    if project not in PROJECT_CONFIG:
-        print(f"[ERROR] Unknown project '{project}'. Valid options: {', '.join(PROJECT_CONFIG.keys())}")
-        return
-
-    config = PROJECT_CONFIG[project]
-    print(f"Using project: {project}")
-
-    session, devices = authenticate(config)
-
-    # Ask for output file prefix (e.g., pre or post)
+def prompt_prefix():
     prefix = input("Enter prefix for the result file (e.g., pre or post): ").strip().lower()
     if prefix not in ("pre", "post"):
         print(f"⚠️  You entered '{prefix}', which is not 'pre' or 'post'.")
         confirm = input("Are you sure you want to continue with this prefix? (press Enter to continue or type a new prefix): ").strip().lower()
         if confirm:
             prefix = confirm
+    return prefix
+
+
+def build_originator_hostname_map(devices):
+    originator_to_hostname = {}
+    for device in devices:
+        sys_ip = device.get("system-ip")
+        hostname = device.get("host-name", "Unknown")
+        if sys_ip:
+            originator_to_hostname[sys_ip] = hostname
+    return originator_to_hostname
+
+
+def run_once(args, session, devices, config, originator_to_hostname):
+    # Ask for output file prefix (e.g., pre or post)
+    prefix = prompt_prefix()
 
     if args.controllers:
         filtered_sys_ips = None
@@ -51,14 +52,6 @@ def main():
         now =  now_time    
     filename = os.path.join(output_dir, f"{prefix}_control_connections_{now}.json")
     error_log = os.path.join(output_dir, f"errors_controlx_{now}.txt")
-    
-    # Build originator system-ip → hostname mapping
-    originator_to_hostname = {}
-    for device in devices:
-        sys_ip = device.get("system-ip")
-        hostname = device.get("host-name", "Unknown")
-        if sys_ip:
-            originator_to_hostname[sys_ip] = hostname    
 
     output_dict = {}
     errors = []
@@ -164,6 +157,35 @@ def main():
         print(f"\nSaved Control Connections for {len(output_dict)} devices to '{filename}'")
     else:
         print("\nNo Control Connections collected. Nothing saved.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Fetch Control Connections from vManage")
+    parser.add_argument("-p", "--project", default="dos", help="Project name (e.g., darpa or dos, default: dos)")
+    parser.add_argument("-c", "--controllers", action="store_true", help="Only get the controllers state")
+    parser.add_argument("--loop", action="store_true", help="Repeat prompts and collection without reauthenticating")
+    args = parser.parse_args()
+
+    project = args.project.strip().lower()
+    if project not in PROJECT_CONFIG:
+        print(f"[ERROR] Unknown project '{project}'. Valid options: {', '.join(PROJECT_CONFIG.keys())}")
+        return
+
+    config = PROJECT_CONFIG[project]
+    print(f"Using project: {project}")
+
+    session, devices = authenticate(config)
+    originator_to_hostname = build_originator_hostname_map(devices)
+
+    def once():
+        run_once(args, session, devices, config, originator_to_hostname)
+
+    run_loop(
+        once,
+        args.loop,
+        "\nRepeat control connection collection? (y/N): ",
+    )
+
 
 if __name__ == "__main__":
     main()

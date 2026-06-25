@@ -53,6 +53,7 @@ flags
 flags
 1. -p project, default to dos
 2. -c skip system ip prompt, directly pull controllers
+3. --loop, repeat prompts and collection without reauthenticating
 note:  
 grep syntax to find interested public or private ip from remote color -
    grep -E "Public IP: 158\.63\.4\.(34|50).*Remote Color: public" some_control_connects.json
