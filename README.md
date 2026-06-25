@@ -47,6 +47,7 @@ flags
 1. -p project, default to dos
 2. -m count the occurrence of same BFD IP
 3. -r restricted, only output the bfd peers with all the system-ip during input if such
+4. --loop, repeat prompts and collection without reauthenticating
 
 
 #--- ctl cx ---
