@@ -82,6 +82,23 @@ flags
 2. -a archive, move csv to archive folder
 
 
+#--- plygrp_data ---
+flags
+1. -p project, default to dos
+2. --name-contains, only export policy groups whose name contains this text
+3. --solution, policy group solution filter, default sdwan
+4. --outdir, output folder, default output/policy_groups_json
+5. -a archive, move json to archive folder
+note:
+saves one JSON file per policy group. each file includes the policy group object and:
+   profiles list, excluding type policy-object
+   profile_values for non-policy-object profiles, including application-priority traffic-policy
+   /v1/policy-group/{policyGroupId}/device/associate
+   /v1/policy-group/{policyGroupId}/device/variables/schema
+   /v1/policy-group/{policyGroupId}/device/variables
+policy groups with no associated devices are skipped.
+
+
 #--- update_confgrp ---
 flags
 1. -p project, default to dos

@@ -510,6 +510,94 @@ def get_config_group_device_variables(session, vmanage_host, config_group_id):
     return resp.json()
 
 
+def get_policy_groups(session, vmanage_host, solution="sdwan"):
+    """Return UX 2.0 policy groups, optionally filtered by solution."""
+    url = f"{vmanage_host}/dataservice/v1/policy-group"
+    if solution:
+        url = f"{url}?solution={solution}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(f"Failed to fetch policy groups. HTTP {resp.status_code}: {resp.text}")
+    data = resp.json()
+    if isinstance(data, dict):
+        return data.get("items") or data.get("data") or []
+    return data or []
+
+
+def get_policy_group_devices(session, vmanage_host, policy_group_id):
+    """
+    Return full device association objects for a policy group.
+    Each item usually provides 'id' (Device ID).
+    """
+    url = f"{vmanage_host}/dataservice/v1/policy-group/{policy_group_id}/device/associate"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch device associations for policy group {policy_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    data = resp.json()
+    if isinstance(data, dict):
+        return data.get("devices") or data.get("items") or data.get("data") or []
+    return data or []
+
+
+def get_policy_group_device_variables(session, vmanage_host, policy_group_id, device_ids=None):
+    """Return per-device variable values for a policy group."""
+    url = f"{vmanage_host}/dataservice/v1/policy-group/{policy_group_id}/device/variables"
+    if device_ids:
+        resp = session.post(
+            url,
+            json={
+                "deviceIds": device_ids,
+                "suggestions": True,
+            },
+            verify=False,
+            timeout=60,
+            allow_redirects=False,
+        )
+    else:
+        resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch device variables for policy group {policy_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
+def get_policy_group_device_variables_schema(session, vmanage_host, policy_group_id):
+    """Return the variables schema for a policy group."""
+    url = f"{vmanage_host}/dataservice/v1/policy-group/{policy_group_id}/device/variables/schema"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch device variable schema for policy group {policy_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
+def get_application_priority_profile(session, vmanage_host, application_priority_id):
+    """Return an application-priority feature profile with parcel details when available."""
+    url = (
+        f"{vmanage_host}/dataservice/v1/feature-profile/sdwan/"
+        f"application-priority/{application_priority_id}?details=true"
+    )
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch application-priority profile {application_priority_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
 def get_ios_conf(session, device_uuid, vmanage_host):
     """
     Fetch IOS-XE SD-WAN running config ('show running-config') by device UUID.
