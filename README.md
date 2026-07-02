@@ -117,6 +117,31 @@ conf.py confgrps is project-scoped:
 default project is dos; add confgrps["dos"] or use -p to select a project listed under confgrps.
 
 
+#--- update_plygrp ---
+flags
+1. -p project, default to dos
+2. --group, only process one policy-group name from conf.py under the selected project
+3. --yes, skip confirmation prompt
+4. --dry-run, build and print payloads without PUT/deploy
+note:
+conf.py plygrps is project-scoped:
+   plygrps = {
+       "project_name": {
+           "policy_group_name": [
+               {"device-id": "...", "policy": "traffic-policy", "diaInterface": ["GigabitEthernet6"]}
+           ]
+       }
+   }
+updates supported policy parcel values, then deploys the policy group to the listed device-id values.
+supported profiles/parcels:
+   application-priority: traffic-policy, qos-policy
+   dns-security: dns
+   embedded-security: policy, unified/ngfirewall (aliases: ngfirewall, ngfw)
+   sig-security: sig
+optional selectors in each update:
+   profile-type, policy/parcel-type, parcel-id
+
+
 #--- device_info ---
 flags
 1. -p project, default to dos

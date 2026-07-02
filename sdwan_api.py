@@ -598,6 +598,70 @@ def get_application_priority_profile(session, vmanage_host, application_priority
     return resp.json()
 
 
+def get_sdwan_feature_profile_parcels(session, vmanage_host, profile_type, profile_id, parcel_path):
+    """Return parcels for an SD-WAN feature profile parcel collection path."""
+    url = f"{vmanage_host}/dataservice/v1/feature-profile/sdwan/{profile_type}/{profile_id}/{parcel_path}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch {profile_type} {parcel_path} parcels for {profile_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
+def put_sdwan_feature_profile_parcel(session, vmanage_host, profile_type, profile_id, parcel_path, parcel_id, payload):
+    """Update an SD-WAN feature profile parcel."""
+    url = f"{vmanage_host}/dataservice/v1/feature-profile/sdwan/{profile_type}/{profile_id}/{parcel_path}/{parcel_id}"
+    resp = session.put(
+        url,
+        json=payload,
+        verify=False,
+        timeout=60,
+        allow_redirects=False,
+    )
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to update {profile_type} {parcel_path} parcel {parcel_id} "
+            f"for {profile_id}. HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json() if resp.text.strip() else {}
+
+
+def put_application_priority_traffic_policy(session, vmanage_host, application_priority_id, traffic_policy_id, payload):
+    """Update a traffic-policy parcel for an application-priority feature profile."""
+    return put_sdwan_feature_profile_parcel(
+        session,
+        vmanage_host,
+        "application-priority",
+        application_priority_id,
+        "traffic-policy",
+        traffic_policy_id,
+        payload,
+    )
+
+
+def deploy_policy_group_devices(session, vmanage_host, policy_group_id, payload):
+    """Deploy a policy group to selected devices."""
+    url = f"{vmanage_host}/dataservice/v1/policy-group/{policy_group_id}/device/deploy"
+    resp = session.post(
+        url,
+        json=payload,
+        verify=False,
+        timeout=60,
+        allow_redirects=False,
+    )
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to deploy policy group {policy_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json() if resp.text.strip() else {}
+
+
 def get_ios_conf(session, device_uuid, vmanage_host):
     """
     Fetch IOS-XE SD-WAN running config ('show running-config') by device UUID.
