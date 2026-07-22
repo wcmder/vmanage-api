@@ -129,7 +129,8 @@ conf.py plygrps is project-scoped:
        "project_name": {
            "policy_group_name": {
                "profile-type": "application-priority",
-               "policy": "traffic-policy",
+               "policy-name": "traffic-policy_name",
+               "parcel-type": "traffic-policy",
                "updates": [
                    {
                        "sequence-id": 10,
@@ -152,7 +153,7 @@ supported profiles/parcels:
    embedded-security: policy, unified/ngfirewall (aliases: ngfirewall, ngfw)
    sig-security: sig
 group-level selectors:
-   profile-type, policy/parcel-type, parcel-id
+   profile-type, policy-name (exact parcel name), parcel-type, parcel-id
 per-update selector:
    sequence-id
 optional deployment scope:

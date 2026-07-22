@@ -17,6 +17,8 @@ SELECTOR_KEYS = {
     "policy_type",
     "policy-type",
     "policy",
+    "policy_name",
+    "policy-name",
     "parcel_id",
     "parcel-id",
     "sequence_id",
@@ -33,6 +35,8 @@ GROUP_SELECTOR_KEYS = {
     "policy_type",
     "policy-type",
     "policy",
+    "policy_name",
+    "policy-name",
     "parcel_id",
     "parcel-id",
 }
@@ -367,8 +371,9 @@ def _parse_requested_updates(group_name, updates):
         dev_id = _device_id(update)
         values = _updates_only(update)
         profile_type = _selector_value(update, "profile_type", "profile-type", "profile")
-        parcel_type = _selector_value(update, "parcel_type", "parcel-type", "policy_type", "policy-type", "policy")
+        parcel_type = _selector_value(update, "parcel_type", "parcel-type", "policy_type", "policy-type")
         parcel_type = _normalize_parcel_type(parcel_type) if parcel_type else None
+        policy_name = _selector_value(update, "policy_name", "policy-name", "policy")
         parcel_id = _selector_value(update, "parcel_id", "parcel-id")
         sequence_id = _selector_value(update, "sequence_id", "sequence-id")
         requested_sequence_id = _selector_value(update, "new_sequence_id", "new-sequence-id")
@@ -404,11 +409,13 @@ def _parse_requested_updates(group_name, updates):
                 "selectors": {
                     "profile_type": profile_type,
                     "parcel_type": parcel_type,
+                    "policy_name": policy_name,
                     "parcel_id": parcel_id,
                     "sequence_id": sequence_id,
                 },
                 "requested": values,
                 "new_sequence_id": requested_sequence_id,
+                "parcel_hits": 0,
                 "sequence_hits": 0,
                 "key_hits": {key: 0 for key in values},
             }
@@ -417,11 +424,12 @@ def _parse_requested_updates(group_name, updates):
     return list(dict.fromkeys(device_ids)), deploy_all, operations, errors
 
 
-def _operation_matches_parcel(operation, profile_type, parcel_type, parcel_id):
+def _operation_matches_parcel(operation, profile_type, parcel_type, parcel_name, parcel_id):
     selectors = operation["selectors"]
     return (
         (selectors["profile_type"] is None or selectors["profile_type"] == profile_type)
         and (selectors["parcel_type"] is None or selectors["parcel_type"] == parcel_type)
+        and (selectors["policy_name"] is None or selectors["policy_name"] == parcel_name)
         and (selectors["parcel_id"] is None or selectors["parcel_id"] == parcel_id)
     )
 
@@ -495,14 +503,19 @@ def build_jobs(session, vmanage_host, wanted):
 
             for parcel in parcels:
                 parcel_type = parcel.get("parcelType")
+                parcel_name = _parcel_name(parcel)
                 parcel_id = parcel.get("parcelId")
                 parcel_operations = [
                     operation
                     for operation in operations
-                    if _operation_matches_parcel(operation, profile_type, parcel_type, parcel_id)
+                    if _operation_matches_parcel(
+                        operation, profile_type, parcel_type, parcel_name, parcel_id
+                    )
                 ]
                 if not parcel_operations:
                     continue
+                for operation in parcel_operations:
+                    operation["parcel_hits"] += 1
 
                 payload = _parcel_put_payload(parcel)
                 parcel_changes = []
@@ -558,6 +571,12 @@ def build_jobs(session, vmanage_host, wanted):
         for operation in operations:
             selectors = operation["selectors"]
             sequence_id = selectors["sequence_id"]
+            if selectors["policy_name"] is not None and not operation["parcel_hits"]:
+                all_errors.append(
+                    f"{name}: operation {operation['number']} policy-name not found: "
+                    f"{selectors['policy_name']}"
+                )
+                continue
             if sequence_id is not None and not operation["sequence_hits"]:
                 all_errors.append(
                     f"{name}: operation {operation['number']} sequence-id not found: {sequence_id}"
