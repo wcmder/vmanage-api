@@ -127,19 +127,21 @@ note:
 conf.py plygrps is project-scoped:
    plygrps = {
        "project_name": {
-           "policy_group_name": [
-               {
-                   "policy": "traffic-policy",
-                   "sequence-id": 10,
-                   "new-sequence-id": 20,
-                   "diaInterface": ["GigabitEthernet6"]
-               },
-               {
-                   "policy": "traffic-policy",
-                   "sequence-id": 20,
-                   "new-sequence-id": 10
-               }
-           ]
+           "policy_group_name": {
+               "profile-type": "application-priority",
+               "policy": "traffic-policy",
+               "updates": [
+                   {
+                       "sequence-id": 10,
+                       "new-sequence-id": 20,
+                       "diaInterface": ["GigabitEthernet6"]
+                   },
+                   {
+                       "sequence-id": 20,
+                       "new-sequence-id": 10
+                   }
+               ]
+           }
        }
    }
 updates supported policy parcel values. If device-id is listed, deployment is limited to those devices.
@@ -149,8 +151,10 @@ supported profiles/parcels:
    dns-security: dns
    embedded-security: policy, unified/ngfirewall (aliases: ngfirewall, ngfw)
    sig-security: sig
-optional selectors in each update:
-   profile-type, policy/parcel-type, parcel-id, sequence-id
+group-level selectors:
+   profile-type, policy/parcel-type, parcel-id
+per-update selector:
+   sequence-id
 optional deployment scope:
    device-id (omit it to deploy to all devices associated with the policy group)
 sequence-id limits field changes to the matching sequence.

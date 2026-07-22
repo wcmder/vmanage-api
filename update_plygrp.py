@@ -24,6 +24,18 @@ SELECTOR_KEYS = {
     "new_sequence_id",
     "new-sequence-id",
 }
+GROUP_SELECTOR_KEYS = {
+    "profile_type",
+    "profile-type",
+    "profile",
+    "parcel_type",
+    "parcel-type",
+    "policy_type",
+    "policy-type",
+    "policy",
+    "parcel_id",
+    "parcel-id",
+}
 
 SUPPORTED_POLICIES = {
     "application-priority": {
@@ -131,6 +143,39 @@ def _project_plygrps(project):
     if not isinstance(project_groups, dict):
         raise Exception(f"conf.py plygrps['{project}'] must be a dictionary of policy-group names")
     return project_groups
+
+
+def _group_updates(group_name, group_config):
+    if isinstance(group_config, list):
+        return group_config
+    if not isinstance(group_config, dict):
+        raise Exception(f"{group_name}: policy-group configuration must be a list or dictionary")
+
+    unexpected_keys = sorted(
+        set(group_config) - GROUP_SELECTOR_KEYS - DEVICE_ID_KEYS - {"updates"}
+    )
+    if unexpected_keys:
+        raise Exception(
+            f"{group_name}: unsupported group-level key(s): {', '.join(unexpected_keys)}"
+        )
+
+    updates = group_config.get("updates")
+    if not isinstance(updates, list):
+        raise Exception(f"{group_name}: dictionary configuration must include an updates list")
+
+    defaults = {
+        key: value
+        for key, value in group_config.items()
+        if key in GROUP_SELECTOR_KEYS or key in DEVICE_ID_KEYS
+    }
+    merged_updates = []
+    for operation_number, update in enumerate(updates, start=1):
+        if not isinstance(update, dict):
+            raise Exception(f"{group_name}: update {operation_number} must be a dictionary")
+        merged = dict(defaults)
+        merged.update(update)
+        merged_updates.append(merged)
+    return merged_updates
 
 
 def _supported_profiles(group, profile_type_filter=None):
@@ -389,10 +434,16 @@ def build_jobs(session, vmanage_host, wanted):
     all_changes = []
     all_errors = []
 
-    for name, updates in wanted.items():
+    for name, group_config in wanted.items():
         group = groups_by_name.get(name)
         if not group:
             all_errors.append(f"Policy group not found: {name}")
+            continue
+
+        try:
+            updates = _group_updates(name, group_config)
+        except Exception as e:
+            all_errors.append(str(e))
             continue
 
         gid = _group_id(group)
