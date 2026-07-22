@@ -611,6 +611,19 @@ def get_sdwan_feature_profile_parcels(session, vmanage_host, profile_type, profi
     return resp.json()
 
 
+def get_sdwan_feature_profile_parcel(session, vmanage_host, profile_type, profile_id, parcel_path, parcel_id):
+    """Return one SD-WAN feature profile parcel with its complete update payload."""
+    url = f"{vmanage_host}/dataservice/v1/feature-profile/sdwan/{profile_type}/{profile_id}/{parcel_path}/{parcel_id}"
+    resp = api_get_with_backoff(session, url)
+
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch {profile_type} {parcel_path} parcel {parcel_id} "
+            f"for {profile_id}. HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
 def put_sdwan_feature_profile_parcel(session, vmanage_host, profile_type, profile_id, parcel_path, parcel_id, payload):
     """Update an SD-WAN feature profile parcel."""
     url = f"{vmanage_host}/dataservice/v1/feature-profile/sdwan/{profile_type}/{profile_id}/{parcel_path}/{parcel_id}"

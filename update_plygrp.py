@@ -19,6 +19,10 @@ SELECTOR_KEYS = {
     "policy",
     "parcel_id",
     "parcel-id",
+    "sequence_id",
+    "sequence-id",
+    "new_sequence_id",
+    "new-sequence-id",
 }
 
 SUPPORTED_POLICIES = {
@@ -98,9 +102,8 @@ def _normalize_update_value(key, value):
 
 def _selector_value(update, *keys):
     for key in keys:
-        value = update.get(key)
-        if value:
-            return value
+        if key in update and update[key] is not None:
+            return update[key]
     return None
 
 
@@ -172,23 +175,70 @@ def _profile_parcels(session, vmanage_host, profile):
             )
             parcels.extend(_coalesce_parcel_list(parcels_resp))
 
-    return [
+    parcels = [
         parcel
         for parcel in parcels
         if parcel.get("parcelId") and parcel.get("parcelType") in spec["parcel_paths"]
     ]
+
+    hydrated_parcels = []
+    for parcel in parcels:
+        if _parcel_name(parcel):
+            hydrated_parcels.append(parcel)
+            continue
+
+        parcel_type = parcel["parcelType"]
+        parcel_id = parcel["parcelId"]
+        detail = sdwan_api.get_sdwan_feature_profile_parcel(
+            session,
+            vmanage_host,
+            profile_type,
+            profile_id,
+            _parcel_path(profile_type, parcel_type),
+            parcel_id,
+        )
+        hydrated = copy.deepcopy(parcel)
+        if isinstance(detail, dict):
+            if "payload" in detail:
+                hydrated.update(detail)
+            elif "data" in detail:
+                hydrated.update({key: value for key, value in detail.items() if key != "data"})
+                hydrated["payload"] = copy.deepcopy(detail)
+            else:
+                hydrated.update(detail)
+        hydrated.setdefault("parcelId", parcel_id)
+        hydrated.setdefault("parcelType", parcel_type)
+        hydrated_parcels.append(hydrated)
+
+    return hydrated_parcels
 
 
 def _parcel_path(profile_type, parcel_type):
     return SUPPORTED_POLICIES[profile_type]["parcel_paths"][parcel_type]
 
 
+def _parcel_name(parcel):
+    payload = parcel.get("payload")
+    return parcel.get("name") or parcel.get("parcelName") or (
+        payload.get("name") if isinstance(payload, dict) else None
+    )
+
+
 def _parcel_put_payload(parcel):
     payload = {}
-    if parcel.get("name"):
-        payload["name"] = parcel["name"]
-    if parcel.get("description") is not None:
-        payload["description"] = parcel["description"]
+    parcel_name = _parcel_name(parcel)
+    if not parcel_name:
+        raise Exception(
+            f"{parcel.get('parcelType')} parcel {parcel.get('parcelId')} does not include the required name"
+        )
+    payload["name"] = parcel_name
+
+    nested_payload = parcel.get("payload") if isinstance(parcel.get("payload"), dict) else {}
+    description = parcel.get("description")
+    if description is None:
+        description = nested_payload.get("description")
+    if description is not None:
+        payload["description"] = description
 
     if isinstance(parcel.get("payload"), dict) and "data" in parcel["payload"]:
         payload["data"] = copy.deepcopy(parcel["payload"]["data"])
@@ -222,25 +272,70 @@ def _set_field_value(obj, field_name, new_value, changes, path=""):
     return count
 
 
-def _merge_requested_updates(group_name, updates):
+def _wrapped_value(value):
+    if isinstance(value, dict) and "value" in value:
+        return value.get("value")
+    return value
+
+
+def _sequence_id(sequence):
+    return _wrapped_value(sequence.get("sequenceId"))
+
+
+def _sequence_id_matches(actual, wanted):
+    return actual == wanted or str(actual) == str(wanted)
+
+
+def _find_sequences(obj, wanted_sequence_id, path=""):
+    matches = []
+    if isinstance(obj, dict):
+        if "sequenceId" in obj and _sequence_id_matches(_sequence_id(obj), wanted_sequence_id):
+            matches.append((obj, path))
+        else:
+            for key, value in obj.items():
+                item_path = f"{path}.{key}" if path else key
+                matches.extend(_find_sequences(value, wanted_sequence_id, item_path))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            matches.extend(_find_sequences(item, wanted_sequence_id, f"{path}[{idx}]"))
+    return matches
+
+
+def _set_sequence_id(sequence, new_sequence_id, changes, path):
+    current = sequence["sequenceId"]
+    old_value = _wrapped_value(current)
+    if isinstance(current, dict) and "value" in current:
+        current["value"] = new_sequence_id
+    else:
+        sequence["sequenceId"] = new_sequence_id
+    item_path = f"{path}.sequenceId" if path else "sequenceId"
+    changes.append({"path": item_path, "old": old_value, "new": new_sequence_id})
+
+
+def _parse_requested_updates(group_name, updates):
     device_ids = []
-    requested = {}
-    selectors = {"profile_type": None, "parcel_type": None, "parcel_id": None}
+    deploy_all = False
+    operations = []
     errors = []
 
-    for update in updates:
+    for operation_number, update in enumerate(updates, start=1):
         dev_id = _device_id(update)
         values = _updates_only(update)
         profile_type = _selector_value(update, "profile_type", "profile-type", "profile")
         parcel_type = _selector_value(update, "parcel_type", "parcel-type", "policy_type", "policy-type", "policy")
         parcel_type = _normalize_parcel_type(parcel_type) if parcel_type else None
         parcel_id = _selector_value(update, "parcel_id", "parcel-id")
+        sequence_id = _selector_value(update, "sequence_id", "sequence-id")
+        requested_sequence_id = _selector_value(update, "new_sequence_id", "new-sequence-id")
+        scope_label = dev_id or "all associated devices"
 
         if not dev_id:
-            errors.append(f"{group_name}: update is missing device_id: {update}")
+            deploy_all = True
+        if not values and requested_sequence_id is None:
+            errors.append(f"{group_name} {scope_label}: no key/value changes listed")
             continue
-        if not values:
-            errors.append(f"{group_name} {dev_id}: no key/value changes listed")
+        if requested_sequence_id is not None and sequence_id is None:
+            errors.append(f"{group_name} {scope_label}: new-sequence-id requires sequence-id")
             continue
 
         if profile_type and profile_type not in SUPPORTED_POLICIES:
@@ -256,25 +351,34 @@ def _merge_requested_updates(group_name, updates):
                 errors.append(f"{group_name}: unsupported parcel type: {parcel_type}")
                 continue
 
-        device_ids.append(dev_id)
-        for selector_key, selector_value in (
-            ("profile_type", profile_type),
-            ("parcel_type", parcel_type),
-            ("parcel_id", parcel_id),
-        ):
-            if selector_value and selectors[selector_key] and selectors[selector_key] != selector_value:
-                errors.append(f"{group_name}: conflicting {selector_key} selectors")
-                continue
-            if selector_value:
-                selectors[selector_key] = selector_value
+        if dev_id:
+            device_ids.append(dev_id)
+        operations.append(
+            {
+                "number": operation_number,
+                "selectors": {
+                    "profile_type": profile_type,
+                    "parcel_type": parcel_type,
+                    "parcel_id": parcel_id,
+                    "sequence_id": sequence_id,
+                },
+                "requested": values,
+                "new_sequence_id": requested_sequence_id,
+                "sequence_hits": 0,
+                "key_hits": {key: 0 for key in values},
+            }
+        )
 
-        for key, value in values.items():
-            if key in requested and requested[key] != value:
-                errors.append(f"{group_name}: conflicting values for {key!r}")
-                continue
-            requested[key] = value
+    return list(dict.fromkeys(device_ids)), deploy_all, operations, errors
 
-    return list(dict.fromkeys(device_ids)), requested, selectors, errors
+
+def _operation_matches_parcel(operation, profile_type, parcel_type, parcel_id):
+    selectors = operation["selectors"]
+    return (
+        (selectors["profile_type"] is None or selectors["profile_type"] == profile_type)
+        and (selectors["parcel_type"] is None or selectors["parcel_type"] == parcel_type)
+        and (selectors["parcel_id"] is None or selectors["parcel_id"] == parcel_id)
+    )
 
 
 def build_jobs(session, vmanage_host, wanted):
@@ -292,29 +396,42 @@ def build_jobs(session, vmanage_host, wanted):
             continue
 
         gid = _group_id(group)
-        device_ids, requested, selectors, errors = _merge_requested_updates(name, updates or [])
+        device_ids, deploy_all, operations, errors = _parse_requested_updates(name, updates or [])
         all_errors.extend(errors)
         if errors:
             continue
 
         members = sdwan_api.get_policy_group_devices(session, vmanage_host, gid)
-        associated_ids = {
-            member.get("id") or member.get("device-id") or member.get("deviceId")
-            for member in members
-        }
-        missing_devices = sorted(set(device_ids) - associated_ids)
+        associated_ids = list(
+            dict.fromkeys(
+                member.get("id") or member.get("device-id") or member.get("deviceId")
+                for member in members
+                if member.get("id") or member.get("device-id") or member.get("deviceId")
+            )
+        )
+        missing_devices = sorted(set(device_ids) - set(associated_ids))
         if missing_devices:
             all_errors.append(f"{name}: device_id not associated to policy group: {', '.join(missing_devices)}")
             continue
+        deploy_device_ids = associated_ids if deploy_all else device_ids
+        if not deploy_device_ids:
+            all_errors.append(f"{name}: policy group has no associated devices to deploy")
+            continue
 
-        profiles = _supported_profiles(group, selectors["profile_type"])
+        profiles = [
+            profile
+            for profile in _supported_profiles(group)
+            if any(
+                operation["selectors"]["profile_type"] is None
+                or operation["selectors"]["profile_type"] == _profile_type(profile)
+                for operation in operations
+            )
+        ]
         if not profiles:
-            profile_msg = selectors["profile_type"] or "supported policy"
-            all_errors.append(f"{name}: no {profile_msg} profile found")
+            all_errors.append(f"{name}: no supported policy profile found")
             continue
 
         parcel_jobs = []
-        key_hits = {key: 0 for key in requested}
         profile_errors = []
         for profile in profiles:
             profile_id = _profile_id(profile)
@@ -328,16 +445,39 @@ def build_jobs(session, vmanage_host, wanted):
             for parcel in parcels:
                 parcel_type = parcel.get("parcelType")
                 parcel_id = parcel.get("parcelId")
-                if selectors["parcel_type"] and parcel_type != selectors["parcel_type"]:
-                    continue
-                if selectors["parcel_id"] and parcel_id != selectors["parcel_id"]:
+                parcel_operations = [
+                    operation
+                    for operation in operations
+                    if _operation_matches_parcel(operation, profile_type, parcel_type, parcel_id)
+                ]
+                if not parcel_operations:
                     continue
 
                 payload = _parcel_put_payload(parcel)
                 parcel_changes = []
-                for key, value in requested.items():
-                    changed = _set_field_value(payload["data"], key, value, parcel_changes)
-                    key_hits[key] += changed
+                operation_roots = []
+                for operation in parcel_operations:
+                    sequence_id = operation["selectors"]["sequence_id"]
+                    roots = [(payload["data"], "data")]
+                    if sequence_id is not None:
+                        roots = _find_sequences(payload["data"], sequence_id, "data")
+                        operation["sequence_hits"] += len(roots)
+                    operation_roots.append((operation, roots))
+
+                # Resolve every sequence against the original payload before applying
+                # changes. This allows safe swaps such as 10 -> 20 and 20 -> 10.
+                for operation, update_roots in operation_roots:
+                    for update_root, update_path in update_roots:
+                        for key, value in operation["requested"].items():
+                            changed = _set_field_value(update_root, key, value, parcel_changes, update_path)
+                            operation["key_hits"][key] += changed
+                        if operation["new_sequence_id"] is not None:
+                            _set_sequence_id(
+                                update_root,
+                                operation["new_sequence_id"],
+                                parcel_changes,
+                                update_path,
+                            )
 
                 if parcel_changes:
                     parcel_jobs.append(
@@ -364,14 +504,22 @@ def build_jobs(session, vmanage_host, wanted):
 
         all_errors.extend(profile_errors)
 
-        for key, count in key_hits.items():
-            if not count:
-                selector_desc = ", ".join(
-                    f"{key}={value}"
-                    for key, value in selectors.items()
-                    if value
-                ) or "supported policy parcels"
-                all_errors.append(f"{name}: key not found in {selector_desc}: {key}")
+        for operation in operations:
+            selectors = operation["selectors"]
+            sequence_id = selectors["sequence_id"]
+            if sequence_id is not None and not operation["sequence_hits"]:
+                all_errors.append(
+                    f"{name}: operation {operation['number']} sequence-id not found: {sequence_id}"
+                )
+                continue
+            for key, count in operation["key_hits"].items():
+                if not count:
+                    selector_desc = ", ".join(
+                        f"{key}={value}" for key, value in selectors.items() if value is not None
+                    ) or "supported policy parcels"
+                    all_errors.append(
+                        f"{name}: operation {operation['number']} key not found in {selector_desc}: {key}"
+                    )
 
         if parcel_jobs:
             jobs.append(
@@ -379,7 +527,7 @@ def build_jobs(session, vmanage_host, wanted):
                     "name": name,
                     "id": gid,
                     "parcel_jobs": parcel_jobs,
-                    "deploy_payload": {"devices": [{"id": dev_id} for dev_id in device_ids]},
+                    "deploy_payload": {"devices": [{"id": dev_id} for dev_id in deploy_device_ids]},
                 }
             )
 
