@@ -2,9 +2,42 @@ import os
 import csv
 import argparse
 from datetime import datetime
+from urllib.parse import quote
 
 from sdwan_api import authenticate, api_get_with_backoff
 from conf import PROJECT_CONFIG
+
+
+# =====================================================================
+#  REAL-TIME SYSTEM INFORMATION
+# =====================================================================
+def get_system_info(session, vmanage_host, system_ip):
+    """Retrieve the first /device/system/info record for a device."""
+    device_id = quote(str(system_ip), safe="")
+    url = (
+        f"{vmanage_host.rstrip('/')}/dataservice/device/system/info"
+        f"?deviceId={device_id}"
+    )
+    resp = api_get_with_backoff(session, url)
+
+    if resp is None:
+        print(f"[WARN] No system-info response for {system_ip}.")
+        return {}
+    if resp.status_code != 200:
+        print(
+            f"[WARN] Failed to fetch system info for {system_ip}: "
+            f"HTTP {resp.status_code}"
+        )
+        return {}
+
+    try:
+        payload = resp.json()
+    except ValueError:
+        print(f"[WARN] Invalid system-info JSON for {system_ip}.")
+        return {}
+
+    data = payload.get("data", []) if isinstance(payload, dict) else []
+    return data[0] if data and isinstance(data[0], dict) else {}
 
 
 # =====================================================================
@@ -49,7 +82,9 @@ def get_device_field(project):
         "system-ip",
         "device-model",
         "uuid",
-        "version"
+        "version",
+        "firmwareVersion",
+        "bootloader_version",
     }
 
     detected_fields = set()
@@ -57,6 +92,10 @@ def get_device_field(project):
         for key in d:
             if key in candidate_keys:
                 detected_fields.add(key)
+
+    # This field comes from /device/system/info, not /device.
+    detected_fields.add("firmwareVersion")
+    detected_fields.add("bootloader_version")
 
     detected_fields = sorted(detected_fields)
 
@@ -103,11 +142,26 @@ def get_device_field(project):
     # ----------------------------------------------------------
     results = []
     for d in devices:
+        realtime_fields = {}
+        if {"firmwareVersion", "bootloader_version"} & set(selected_fields):
+            system_ip = d.get("system-ip", d.get("deviceId"))
+            if system_ip:
+                realtime_fields = get_system_info(
+                    session, vmanage_host, system_ip
+                )
+
         out = {
             "hostname": d.get("host-name", "N/A"),
             "system_ip": d.get("system-ip", d.get("deviceId", "N/A")),
             "model": d.get("device-model", d.get("deviceModel", "N/A")),
-            "fields": {field: d.get(field, "N/A") for field in selected_fields},
+            "fields": {
+                field: (
+                    realtime_fields.get(field, "N/A")
+                    if field in {"firmwareVersion", "bootloader_version"}
+                    else d.get(field, "N/A")
+                )
+                for field in selected_fields
+            },
             "field_names": selected_fields,
         }
 
