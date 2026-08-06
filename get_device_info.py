@@ -78,9 +78,6 @@ def get_device_field(project):
         "serialNumber",
         "chassisNumber",
         "chasisNumber",
-        "host-name",
-        "system-ip",
-        "device-model",
         "uuid",
         "version",
         "firmwareVersion",
@@ -106,8 +103,9 @@ def get_device_field(project):
     # ----------------------------------------------------------
     # 4. User menu
     # ----------------------------------------------------------
-    print("Select the field(s) to export:")
-    print("------------------------------")
+    print("Fields already included: host-name, system-ip, device-model")
+    print("Select additional field(s) to export:")
+    print("-------------------------------------")
     for idx, field in enumerate(detected_fields, 1):
         print(f"{idx} - {field}")
 
