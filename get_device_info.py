@@ -9,19 +9,19 @@ from conf import PROJECT_CONFIG
 
 
 # =====================================================================
-#  REAL-TIME SYSTEM INFORMATION
+#  REAL-TIME HARDWARE SYSTEM INFORMATION
 # =====================================================================
-def get_system_info(session, vmanage_host, system_ip):
-    """Retrieve the first /device/system/info record for a device."""
+def get_hardware_system_info(session, vmanage_host, system_ip):
+    """Retrieve the first /device/hardware/system record for a device."""
     device_id = quote(str(system_ip), safe="")
     url = (
-        f"{vmanage_host.rstrip('/')}/dataservice/device/system/info"
+        f"{vmanage_host.rstrip('/')}/dataservice/device/hardware/system"
         f"?deviceId={device_id}"
     )
     resp = api_get_with_backoff(session, url)
 
     if resp is None:
-        print(f"[WARN] No system-info response for {system_ip}.")
+        print(f"[WARN] No hardware-system response for {system_ip}.")
         return {}
     if resp.status_code != 200:
         print(
@@ -33,7 +33,7 @@ def get_system_info(session, vmanage_host, system_ip):
     try:
         payload = resp.json()
     except ValueError:
-        print(f"[WARN] Invalid system-info JSON for {system_ip}.")
+        print(f"[WARN] Invalid hardware-system JSON for {system_ip}.")
         return {}
 
     data = payload.get("data", []) if isinstance(payload, dict) else []
@@ -80,8 +80,7 @@ def get_device_field(project):
         "chasisNumber",
         "uuid",
         "version",
-        "firmwareVersion",
-        "bootloader_version",
+        "rommon-version",
     }
 
     detected_fields = set()
@@ -90,9 +89,8 @@ def get_device_field(project):
             if key in candidate_keys:
                 detected_fields.add(key)
 
-    # This field comes from /device/system/info, not /device.
-    detected_fields.add("firmwareVersion")
-    detected_fields.add("bootloader_version")
+    # This field comes from /device/hardware/system, not /device.
+    detected_fields.add("rommon-version")
 
     detected_fields = sorted(detected_fields)
 
@@ -141,10 +139,10 @@ def get_device_field(project):
     results = []
     for d in devices:
         realtime_fields = {}
-        if {"firmwareVersion", "bootloader_version"} & set(selected_fields):
+        if "rommon-version" in selected_fields:
             system_ip = d.get("system-ip", d.get("deviceId"))
             if system_ip:
-                realtime_fields = get_system_info(
+                realtime_fields = get_hardware_system_info(
                     session, vmanage_host, system_ip
                 )
 
@@ -155,7 +153,7 @@ def get_device_field(project):
             "fields": {
                 field: (
                     realtime_fields.get(field, "N/A")
-                    if field in {"firmwareVersion", "bootloader_version"}
+                    if field == "rommon-version"
                     else d.get(field, "N/A")
                 )
                 for field in selected_fields
