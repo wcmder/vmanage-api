@@ -9,6 +9,7 @@ from conf import PROJECT_CONFIG
 
 
 HARDWARE_SYSTEM_FIELDS = {"rommon-version"}
+CONTROLLER_TYPES = {"vmanage", "vsmart", "vbond"}
 
 
 # =====================================================================
@@ -150,16 +151,31 @@ def get_device_field(project):
     for device_number, d in enumerate(devices, 1):
         realtime_fields = {}
         if fetch_hardware_system:
-            realtime_fields = {
-                field: "offline" for field in HARDWARE_SYSTEM_FIELDS
-            }
-            system_ip = d.get("system-ip", d.get("deviceId"))
-            if system_ip:
-                fetched_fields = get_hardware_system_info(
-                    session, vmanage_host, system_ip
-                )
-                if fetched_fields:
-                    realtime_fields = fetched_fields
+            device_roles = (
+                str(d.get("device-type", "")).lower(),
+                str(d.get("personality", "")).lower(),
+            )
+            is_controller = any(
+                controller_type in role
+                for role in device_roles
+                for controller_type in CONTROLLER_TYPES
+            )
+
+            if is_controller:
+                realtime_fields = {
+                    field: "N/A" for field in HARDWARE_SYSTEM_FIELDS
+                }
+            else:
+                realtime_fields = {
+                    field: "offline" for field in HARDWARE_SYSTEM_FIELDS
+                }
+                system_ip = d.get("system-ip", d.get("deviceId"))
+                if system_ip:
+                    fetched_fields = get_hardware_system_info(
+                        session, vmanage_host, system_ip
+                    )
+                    if fetched_fields:
+                        realtime_fields = fetched_fields
             print(
                 f"\rFetching hardware system data: "
                 f"{device_number}/{len(devices)} devices",
