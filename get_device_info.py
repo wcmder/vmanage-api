@@ -244,7 +244,7 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
 
     now = datetime.now().strftime("%Y%m%d_%H%M")
-    filename = os.path.join(output_dir, f"device_{'_'.join(selected_fields)}_{now}.csv")
+    filename = os.path.join(output_dir, f"device_info_report_{now}.csv")
 
     with open(filename, "w", newline="") as csvfile:
         writer = csv.writer(csvfile)
