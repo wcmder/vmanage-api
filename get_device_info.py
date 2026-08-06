@@ -8,6 +8,9 @@ from sdwan_api import authenticate, api_get_with_backoff
 from conf import PROJECT_CONFIG
 
 
+HARDWARE_SYSTEM_FIELDS = {"rommon-version"}
+
+
 # =====================================================================
 #  REAL-TIME HARDWARE SYSTEM INFORMATION
 # =====================================================================
@@ -80,8 +83,7 @@ def get_device_field(project):
         "chasisNumber",
         "uuid",
         "version",
-        "rommon-version",
-    }
+    } | HARDWARE_SYSTEM_FIELDS
 
     detected_fields = set()
     for d in devices:
@@ -89,8 +91,8 @@ def get_device_field(project):
             if key in candidate_keys:
                 detected_fields.add(key)
 
-    # This field comes from /device/hardware/system, not /device.
-    detected_fields.add("rommon-version")
+    # These fields come from /device/hardware/system, not /device.
+    detected_fields.update(HARDWARE_SYSTEM_FIELDS)
 
     detected_fields = sorted(detected_fields)
 
@@ -137,14 +139,28 @@ def get_device_field(project):
     # 5. Build normalized data
     # ----------------------------------------------------------
     results = []
-    for d in devices:
+    fetch_hardware_system = bool(HARDWARE_SYSTEM_FIELDS & set(selected_fields))
+    if fetch_hardware_system:
+        print(
+            f"Fetching hardware system data: 0/{len(devices)} devices",
+            end="",
+            flush=True,
+        )
+
+    for device_number, d in enumerate(devices, 1):
         realtime_fields = {}
-        if "rommon-version" in selected_fields:
+        if fetch_hardware_system:
             system_ip = d.get("system-ip", d.get("deviceId"))
             if system_ip:
                 realtime_fields = get_hardware_system_info(
                     session, vmanage_host, system_ip
                 )
+            print(
+                f"\rFetching hardware system data: "
+                f"{device_number}/{len(devices)} devices",
+                end="",
+                flush=True,
+            )
 
         out = {
             "hostname": d.get("host-name", "N/A"),
@@ -153,7 +169,7 @@ def get_device_field(project):
             "fields": {
                 field: (
                     realtime_fields.get(field, "N/A")
-                    if field == "rommon-version"
+                    if field in HARDWARE_SYSTEM_FIELDS
                     else d.get(field, "N/A")
                 )
                 for field in selected_fields
@@ -176,6 +192,9 @@ def get_device_field(project):
                 out["serial_from_uuid"] = "N/A"
 
         results.append(out)
+
+    if fetch_hardware_system:
+        print()
 
     return selected_fields, results
 
