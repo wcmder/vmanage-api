@@ -150,11 +150,16 @@ def get_device_field(project):
     for device_number, d in enumerate(devices, 1):
         realtime_fields = {}
         if fetch_hardware_system:
+            realtime_fields = {
+                field: "offline" for field in HARDWARE_SYSTEM_FIELDS
+            }
             system_ip = d.get("system-ip", d.get("deviceId"))
             if system_ip:
-                realtime_fields = get_hardware_system_info(
+                fetched_fields = get_hardware_system_info(
                     session, vmanage_host, system_ip
                 )
+                if fetched_fields:
+                    realtime_fields = fetched_fields
             print(
                 f"\rFetching hardware system data: "
                 f"{device_number}/{len(devices)} devices",
