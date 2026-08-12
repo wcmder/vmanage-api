@@ -5,8 +5,8 @@ Combine one or more columns from file B into file A based on matching key column
 Workflow:
 1) Pick file A from output/if_info
 2) Pick file B from output/if_info
-3) Pick match column from A
-4) Pick match column from B
+3) Pick one or more match columns from A
+4) Pick the corresponding match columns from B (in the same order)
 5) Pick one or more source columns from B to copy into A
 6) Save merged output as a new CSV in output/if_info
 """
@@ -82,14 +82,14 @@ def read_csv(path: Path) -> Tuple[List[Dict[str, str]], List[str]]:
 
 
 def build_key_to_values(
-    rows_b: List[Dict[str, str]], key_b: str, value_cols_b: List[str]
-) -> Tuple[Dict[str, Dict[str, str]], Dict[str, int]]:
-    mapping: Dict[str, Dict[str, str]] = {}
+    rows_b: List[Dict[str, str]], key_cols_b: List[str], value_cols_b: List[str]
+) -> Tuple[Dict[Tuple[str, ...], Dict[str, str]], Dict[str, int]]:
+    mapping: Dict[Tuple[str, ...], Dict[str, str]] = {}
     conflict_counts: Dict[str, int] = {col: 0 for col in value_cols_b}
 
     for row in rows_b:
-        key = (row.get(key_b) or "").strip()
-        if not key:
+        key = tuple((row.get(col) or "").strip() for col in key_cols_b)
+        if any(not value for value in key):
             continue
 
         if key not in mapping:
@@ -135,8 +135,24 @@ def main() -> None:
         print(f"[ERROR] File B has no data rows: {file_b.name}")
         return
 
-    key_a = headers_a[prompt_choice(f"Select match column in {file_a.name}:", headers_a)]
-    key_b = headers_b[prompt_choice(f"Select match column in {file_b.name}:", headers_b)]
+    key_indexes_a = prompt_multi_choice(
+        f"Select match column(s) in {file_a.name} (pair order matters):", headers_a
+    )
+    key_cols_a = [headers_a[i] for i in key_indexes_a]
+
+    while True:
+        key_indexes_b = prompt_multi_choice(
+            f"Select {len(key_cols_a)} corresponding match column(s) in {file_b.name} "
+            "(same order as A):",
+            headers_b,
+        )
+        if len(key_indexes_b) == len(key_cols_a):
+            break
+        print(
+            f"[WARN] Select exactly {len(key_cols_a)} match column(s) from file B "
+            f"to correspond with file A; received {len(key_indexes_b)}."
+        )
+    key_cols_b = [headers_b[i] for i in key_indexes_b]
     source_indexes = prompt_multi_choice(f"Select source column(s) from {file_b.name} to be merged:", headers_b)
     source_cols_b = [headers_b[i] for i in source_indexes]
 
@@ -148,12 +164,12 @@ def main() -> None:
         ).strip() or default_new_col
         new_col_map[source_col] = new_col_name
 
-    mapping, conflicts = build_key_to_values(rows_b, key_b, source_cols_b)
+    mapping, conflicts = build_key_to_values(rows_b, key_cols_b, source_cols_b)
 
     matched_rows = 0
     for row in rows_a:
-        key = (row.get(key_a) or "").strip()
-        if key in mapping:
+        key = tuple((row.get(col) or "").strip() for col in key_cols_a)
+        if all(key) and key in mapping:
             for source_col in source_cols_b:
                 row[new_col_map[source_col]] = mapping[key].get(source_col, "")
             matched_rows += 1
@@ -182,7 +198,9 @@ def main() -> None:
     print("\n[INFO] Merge complete.")
     print(f"[INFO] File A: {file_a.name}")
     print(f"[INFO] File B: {file_b.name}")
-    print(f"[INFO] Match columns: A.{key_a} <-> B.{key_b}")
+    print("[INFO] Match column pairs:")
+    for key_col_a, key_col_b in zip(key_cols_a, key_cols_b):
+        print(f"       A.{key_col_a} <-> B.{key_col_b}")
     print("[INFO] Copied columns:")
     for source_col in source_cols_b:
         print(f"       B.{source_col} -> A.{new_col_map[source_col]}")
