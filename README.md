@@ -171,9 +171,18 @@ flags
 #--- interface_info ---
 flags
 1. -p project, default to dos
-2. -c csv, save to one csv file 
-3. -r relax, match any part of the interface name
-4. -i ip, ignore any with ip that is 0.0.0.0 or None or n/a
+2. -c, --csv, save to one combined CSV file
+3. -e, --excel, save to one combined Excel (.xlsx) file; globally routable public IPs in the ip-address column use red text
+4. -r, --relax, match any part of the interface name
+5. -i, --ip, ignore interfaces whose IP is 0.0.0.0, blank, None, -, or n/a
+note:
+-c and -e cannot be used together. Without either option, output is saved as one formatted TXT file per host.
+Excel highlighting does not mark RFC1918 private, loopback, link-local, reserved, or invalid addresses as public.
+Excel output requires openpyxl from requirements.txt.
+examples:
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i
 
 
 #--- db_backup ---

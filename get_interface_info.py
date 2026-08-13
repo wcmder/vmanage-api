@@ -18,6 +18,7 @@ Features:
 
 import argparse
 import csv
+import ipaddress
 import json
 import os
 import re
@@ -302,6 +303,14 @@ def pretty_field(key: str, val: Any) -> Any:
     return s
 
 
+def is_public_ip(value: Any) -> bool:
+    """Return True for a globally routable IP, accepting optional CIDR notation."""
+    try:
+        return ipaddress.ip_interface(str(value).strip()).ip.is_global
+    except ValueError:
+        return False
+
+
 def build_row(hostname: str, system_ip: str, iface: Dict[str, Any]) -> str:
     row = f"{fmt(hostname, HOST_W)} {fmt(system_ip, SYSIP_W)} "
     for key, _label, width in DISPLAY_FIELDS:
@@ -419,6 +428,52 @@ def save_matches_csv(matches: List[Dict[str, Any]], output_dir: Path, timestamp:
     return filename
 
 
+def save_matches_excel(matches: List[Dict[str, Any]], output_dir: Path, timestamp: str) -> Path:
+    """Save matches to Excel and display globally routable IP addresses in red."""
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+    except ImportError as exc:
+        raise RuntimeError(
+            "Excel output requires openpyxl. Run: python -m pip install -r requirements.txt"
+        ) from exc
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    filename = output_dir / f"sdr_if_info_{timestamp}.xlsx"
+    field_keys = [key for key, _label, _width in DISPLAY_FIELDS]
+    header = ["hostname", "system_ip"] + field_keys
+    ip_column = header.index("ip-address") + 1
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Interface Info"
+    sheet.append(header)
+    sheet.freeze_panes = "A2"
+
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+
+    for match in matches:
+        iface = match["iface"]
+        row = [match["hostname"], match["system_ip"]]
+        for key in field_keys:
+            value = pretty_field(key, iface.get(key, ""))
+            row.append("" if value is None else str(value))
+        sheet.append(row)
+
+        ip_cell = sheet.cell(row=sheet.max_row, column=ip_column)
+        if is_public_ip(ip_cell.value):
+            ip_cell.font = Font(color="FFFF0000")
+
+    for column_cells in sheet.columns:
+        max_length = max(len(str(cell.value or "")) for cell in column_cells)
+        sheet.column_dimensions[column_cells[0].column_letter].width = min(max_length + 2, 50)
+
+    sheet.auto_filter.ref = sheet.dimensions
+    workbook.save(filename)
+    return filename
+
+
 def save_error_log(errors: List[str], output_dir: Path, timestamp: str) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = output_dir / f"errors_if_info_{timestamp}.txt"
@@ -434,7 +489,13 @@ def save_error_log(errors: List[str], output_dir: Path, timestamp: str) -> Path:
 #  CORE LOGIC
 # =====================================================================
 
-def find_matching_interfaces(project: str, csv: bool = False, relax: bool = False, ip: bool = False,) -> None:
+def find_matching_interfaces(
+    project: str,
+    csv: bool = False,
+    excel: bool = False,
+    relax: bool = False,
+    ip: bool = False,
+) -> None:
     if project not in PROJECT_CONFIG:
         print(f"[ERROR] Unknown project '{project}'.")
         return
@@ -594,6 +655,17 @@ def find_matching_interfaces(project: str, csv: bool = False, relax: bool = Fals
         print("\nDONE!\n")
         return
 
+    if excel:
+        try:
+            excel_path = save_matches_excel(matches, output_dir, timestamp)
+        except RuntimeError as exc:
+            print(f"[ERROR] {exc}")
+            return
+        print(f"[INFO] Saved Excel: {excel_path}")
+        print("[INFO] Public IP addresses in the ip-address column are shown in red.")
+        print("\nDONE!\n")
+        return
+
     # Default: Save one file per host (pretty formatted)
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for m in matches:
@@ -622,13 +694,21 @@ def find_matching_interfaces(project: str, csv: bool = False, relax: bool = Fals
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="vManage interface matcher (deviceId=device IP) with pretty output + per-host TXT or single CSV"
+        description=(
+            "vManage interface matcher with per-host TXT, combined CSV, or formatted Excel output"
+        )
     )
     parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
-    parser.add_argument(
+    output_group = parser.add_mutually_exclusive_group()
+    output_group.add_argument(
         "-c", "--csv",
         action="store_true",
         help="Save ONE combined CSV (no per-host TXT files)"
+    )
+    output_group.add_argument(
+        "-e", "--excel",
+        action="store_true",
+        help="Save ONE Excel file; public IP addresses are displayed in red"
     )
     parser.add_argument(
         "-r", "--relax",
@@ -643,7 +723,13 @@ def main() -> None:
     
     args = parser.parse_args()
 
-    find_matching_interfaces( args.project.lower().strip(), csv=args.csv, relax=args.relax, ip=args.ip )
+    find_matching_interfaces(
+        args.project.lower().strip(),
+        csv=args.csv,
+        excel=args.excel,
+        relax=args.relax,
+        ip=args.ip,
+    )
 
 
 if __name__ == "__main__":
