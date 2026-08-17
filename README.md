@@ -181,7 +181,7 @@ flags
 note:
 -d and -m cannot be used together. When both are omitted, the token duration defaults to 30 minutes.
 The SD-WAN Manager maximum token duration is 1,800 seconds, so day values must represent 30 minutes or less.
-The token and its UTC generation/expiration details are saved to a unique output/<project>/token_<YYYYMMDD_HHMMSS_microseconds>.txt file with owner-only permissions, so later runs do not overwrite earlier tokens.
+The token, UTC generation/expiration details, and selected keyring service/username are saved to a unique output/<project>/token_<YYYYMMDD_HHMMSS_microseconds>.txt file with owner-only permissions, so later runs do not overwrite earlier tokens. If keyring storage is skipped, both keyring fields say not stored.
 After saving the file, the script asks whether to store the JWT in keyring. If accepted, --user defaults to token and the script prompts for a service name when --service was omitted.
 examples:
    env-csdwanapi/bin/python ./generate_pta.py -p dos

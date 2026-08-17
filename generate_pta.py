@@ -94,6 +94,8 @@ def save_token(
     token: str,
     duration_seconds: int,
     generated_at: datetime,
+    keyring_service: Optional[str] = None,
+    keyring_username: Optional[str] = None,
 ) -> Path:
     """Save the token to a timestamped file under output/<project>."""
     output_dir = Path("output") / project
@@ -109,6 +111,8 @@ def save_token(
                 f"generated_at_utc: {generated_at.isoformat()}",
                 f"duration_seconds: {duration_seconds}",
                 f"expires_at_utc: {expires_at.isoformat()}",
+                f"keyring_service: {keyring_service or 'not stored'}",
+                f"keyring_username: {keyring_username or 'not stored'}",
                 f"token: {token}",
                 "",
             ]
@@ -199,12 +203,6 @@ def main() -> int:
             verify=args.verify_tls,
         )
         generated_at = datetime.now(timezone.utc)
-        output_path = save_token(
-            project,
-            token,
-            duration,
-            generated_at,
-        )
     except (KeyError, ValueError, RuntimeError, keyring.errors.KeyringError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
@@ -212,21 +210,40 @@ def main() -> int:
     if args.json:
         print(json.dumps(response_json, indent=2))
 
+    keyring_service = None
+    keyring_username = None
+    exit_code = 0
     if prompt_yes_no("Store JWT in keyring? (y/N): "):
-        service = args.service or input("Keyring service name: ").strip()
-        if not service:
+        keyring_service = args.service or input("Keyring service name: ").strip()
+        if not keyring_service:
             print("[ERROR] Keyring service name cannot be empty", file=sys.stderr)
-            return 2
-        try:
-            keyring.set_password(service, args.user, token)
-        except keyring.errors.KeyringError as exc:
-            print(f"[ERROR] Failed to store token in keyring: {exc}", file=sys.stderr)
-            return 2
-        print(f"[INFO] Token stored in keyring: service={service!r}, user={args.user!r}")
+            keyring_service = None
+            exit_code = 2
+        else:
+            keyring_username = args.user
+            try:
+                keyring.set_password(keyring_service, keyring_username, token)
+            except keyring.errors.KeyringError as exc:
+                print(f"[ERROR] Failed to store token in keyring: {exc}", file=sys.stderr)
+                exit_code = 2
+            else:
+                print(
+                    f"[INFO] Token stored in keyring: "
+                    f"service={keyring_service!r}, user={keyring_username!r}"
+                )
     else:
         print("[INFO] Keyring storage skipped.")
+
+    output_path = save_token(
+        project,
+        token,
+        duration,
+        generated_at,
+        keyring_service,
+        keyring_username,
+    )
     print(f"[INFO] Token file saved successfully: {output_path}")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
