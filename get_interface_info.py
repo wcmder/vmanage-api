@@ -68,6 +68,19 @@ DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
     ("vpn-id", "VPN", 5),
 ]
 
+SECURITY_DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
+    ("encap", "Encap", 8),
+    ("tloc-public-ip", "TLOC-Public-IP", 20),
+    ("color", "Color", 18),
+    ("negotiated-encryption-algo", "NegotiatedEncrypt", 24),
+]
+
+TLOC_INTERFACE_FIELDS = (
+    "encap",
+    "tloc-public-ip",
+    "color",
+)
+
 # Base columns (left side)
 HOST_W = 28
 SYSIP_W = 15
@@ -278,9 +291,9 @@ def interface_matches(iface: Dict[str, Any], user_filters: Dict[str, Any], relax
     return True
 
 
-def build_header() -> str:
+def build_header(display_fields: List[Tuple[str, str, int]]) -> str:
     row = f"{'Hostname':{HOST_W}} {'System-IP':{SYSIP_W}} "
-    for _key, label, width in DISPLAY_FIELDS:
+    for _key, label, width in display_fields:
         row += f"{label:{width}} "
     return row.rstrip()
 
@@ -333,9 +346,23 @@ def interface_lookup_key(system_ip: Any, vpn_id: Any, ifname: Any) -> Tuple[str,
     )
 
 
-def build_row(hostname: str, system_ip: str, iface: Dict[str, Any]) -> str:
+def normalize_ip(value: Any) -> str:
+    """Normalize an IPv4/IPv6 value while discarding optional CIDR notation."""
+    text = str(value or "").strip()
+    try:
+        return str(ipaddress.ip_interface(text).ip)
+    except ValueError:
+        return text.lower()
+
+
+def build_row(
+    hostname: str,
+    system_ip: str,
+    iface: Dict[str, Any],
+    display_fields: List[Tuple[str, str, int]],
+) -> str:
     row = f"{fmt(hostname, HOST_W)} {fmt(system_ip, SYSIP_W)} "
-    for key, _label, width in DISPLAY_FIELDS:
+    for key, _label, width in display_fields:
         raw = iface.get(key)
         v = pretty_field(key, raw)
         row += fmt(v, width) + " "
@@ -436,6 +463,99 @@ def fetch_cedge_subnet_masks(session, vmanage_host: str) -> Dict[Tuple[str, str,
     return masks
 
 
+def fetch_advertised_tlocs(
+    session,
+    vmanage_host: str,
+    device_ip: str,
+) -> Dict[str, Dict[str, Any]]:
+    """Return advertised TLOC properties keyed by the transport's private IP."""
+    url = (
+        f"{vmanage_host.rstrip('/')}/dataservice/device/omp/tlocs/advertised"
+        f"?deviceId={quote_plus(device_ip)}"
+    )
+    response = api_get_with_backoff(session, url)
+    payload = parse_response_json(response, url)
+    if payload is None or not isinstance(payload.get("data"), list):
+        status = getattr(response, "status_code", "n/a") if response is not None else "n/a"
+        print(f"[WARN] Could not load advertised TLOCs for {device_ip} (status={status}).")
+        return {}
+
+    by_private_ip: Dict[str, Dict[str, Any]] = {}
+    for record in payload["data"]:
+        private_ip = normalize_ip(record.get("tloc-private-ip"))
+        if private_ip and private_ip not in {"-", "n/a"}:
+            by_private_ip.setdefault(private_ip, record)
+    return by_private_ip
+
+
+def fetch_inbound_encryption_algorithms(
+    session,
+    vmanage_host: str,
+    device_ip: str,
+) -> Dict[str, Set[str]]:
+    """Index unique inbound algorithms by local color and destination IP."""
+    url = (
+        f"{vmanage_host.rstrip('/')}/dataservice/device/ipsec/inbound"
+        f"?deviceId={quote_plus(device_ip)}"
+    )
+    response = api_get_with_backoff(session, url)
+    payload = parse_response_json(response, url)
+    if payload is None or not isinstance(payload.get("data"), list):
+        status = getattr(response, "status_code", "n/a") if response is not None else "n/a"
+        print(f"[WARN] Could not load inbound IPsec data for {device_ip} (status={status}).")
+        return {}
+
+    records = payload["data"]
+    if not records:
+        print(f"[INFO] No active inbound IPsec tunnels returned for {device_ip}.")
+        return {}
+
+    algorithm_fields = (
+        "negotiated-encryption-algo",
+        "negotiated-encryption-algorithm",
+        "encryption-algo",
+        "encryption-algorithm",
+        "cipher-suite",
+    )
+    by_tloc: Dict[str, Set[str]] = {}
+    for record in records:
+        color = _normalize(record.get("local-tloc-color"))
+        destination_ip = normalize_ip(record.get("dest-ip"))
+        algorithm = ""
+        for field in algorithm_fields:
+            candidate = str(record.get(field) or "").strip()
+            if candidate:
+                algorithm = candidate
+                break
+        if not algorithm or algorithm in {"-", "n/a"}:
+            continue
+        if color:
+            by_tloc.setdefault(f"color:{color}", set()).add(algorithm)
+        if destination_ip and destination_ip not in {"-", "n/a"}:
+            by_tloc.setdefault(f"ip:{destination_ip}", set()).add(algorithm)
+
+    if not by_tloc:
+        relevant_keys = sorted(
+            {
+                str(key)
+                for record in records
+                for key in record
+                if any(word in str(key).lower() for word in ("encrypt", "cipher", "algo"))
+            }
+        )
+        key_summary = ", ".join(relevant_keys) if relevant_keys else "none"
+        print(
+            f"[WARN] {len(records)} inbound IPsec row(s) returned for {device_ip}, "
+            f"but no encryption algorithm was found. Related fields: {key_summary}"
+        )
+    return by_tloc
+
+
+def format_unique_set(values: Set[str]) -> str:
+    """Format unique values deterministically using set-style braces."""
+    return "{" + ", ".join(sorted(values, key=str.lower)) + "}" if values else ""
+
+
 def print_summary(
     *,
     total_matches: int,
@@ -468,7 +588,12 @@ def print_summary(
 
     print("")
 
-def save_matches_csv(matches: List[Dict[str, Any]], output_dir: Path, timestamp: str) -> Path:
+def save_matches_csv(
+    matches: List[Dict[str, Any]],
+    output_dir: Path,
+    timestamp: str,
+    display_fields: List[Tuple[str, str, int]],
+) -> Path:
     """
     Save all matches to ONE CSV file.
     Columns: hostname, system_ip, plus all DISPLAY_FIELDS keys.
@@ -476,7 +601,7 @@ def save_matches_csv(matches: List[Dict[str, Any]], output_dir: Path, timestamp:
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = output_dir / f"sdr_if_info_{timestamp}.csv"
 
-    field_keys = [k for (k, _label, _w) in DISPLAY_FIELDS]
+    field_keys = [k for (k, _label, _w) in display_fields]
     header = ["hostname", "system_ip"] + field_keys
 
     with open(filename, "w", newline="", encoding="utf-8") as f:
@@ -495,7 +620,12 @@ def save_matches_csv(matches: List[Dict[str, Any]], output_dir: Path, timestamp:
     return filename
 
 
-def save_matches_excel(matches: List[Dict[str, Any]], output_dir: Path, timestamp: str) -> Path:
+def save_matches_excel(
+    matches: List[Dict[str, Any]],
+    output_dir: Path,
+    timestamp: str,
+    display_fields: List[Tuple[str, str, int]],
+) -> Path:
     """Save matches to Excel and display globally routable IP addresses in red."""
     try:
         from openpyxl import Workbook
@@ -507,7 +637,7 @@ def save_matches_excel(matches: List[Dict[str, Any]], output_dir: Path, timestam
 
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = output_dir / f"sdr_if_info_{timestamp}.xlsx"
-    field_keys = [key for key, _label, _width in DISPLAY_FIELDS]
+    field_keys = [key for key, _label, _width in display_fields]
     header = ["hostname", "system_ip"] + field_keys
     ip_column = header.index("ip-address") + 1
 
@@ -562,6 +692,7 @@ def find_matching_interfaces(
     excel: bool = False,
     relax: bool = False,
     ip: bool = False,
+    security_data: bool = False,
 ) -> None:
     if project not in PROJECT_CONFIG:
         print(f"[ERROR] Unknown project '{project}'.")
@@ -582,6 +713,7 @@ def find_matching_interfaces(
 
     filtered_sys_ips = prompt_for_system_ip_filter(devices)
     user_filters = prompt_for_filters()
+    display_fields = DISPLAY_FIELDS + (SECURITY_DISPLAY_FIELDS if security_data else [])
 
     print("[INFO] Loading CEdge IPv4 subnet masks...")
     cedge_subnet_masks = fetch_cedge_subnet_masks(session, vmanage_host)
@@ -669,6 +801,19 @@ def find_matching_interfaces(
 
         iface_seen += len(data)
 
+        has_vpn0_ip = any(
+            _normalize(item.get("vpn-id")) == "0"
+            and normalize_ip(item.get("ip-address")) not in {"", "-", "0.0.0.0", "n/a"}
+            for item in data
+        )
+        advertised_tlocs: Dict[str, Dict[str, Any]] = {}
+        inbound_algorithms: Dict[str, Set[str]] = {}
+        if security_data and has_vpn0_ip:
+            advertised_tlocs = fetch_advertised_tlocs(session, vmanage_host, system_ip)
+            inbound_algorithms = fetch_inbound_encryption_algorithms(
+                session, vmanage_host, system_ip
+            )
+
         for iface_data in data:
             iface = dict(iface_data)
             mask = cedge_subnet_masks.get(
@@ -677,6 +822,24 @@ def find_matching_interfaces(
             if not mask:
                 mask = subnet_mask_from_cidr(iface.get("ip-address"))
             iface["ipv4-subnet-mask"] = mask
+
+            if security_data and _normalize(iface.get("vpn-id")) == "0":
+                tloc = advertised_tlocs.get(normalize_ip(iface.get("ip-address")), {})
+                for field in TLOC_INTERFACE_FIELDS:
+                    iface[field] = tloc.get(field, "")
+                color = _normalize(tloc.get("color"))
+                active_algorithms: Set[str] = set()
+                if color:
+                    active_algorithms.update(inbound_algorithms.get(f"color:{color}", set()))
+                for address in (
+                    normalize_ip(iface.get("ip-address")),
+                    normalize_ip(tloc.get("tloc-public-ip")),
+                ):
+                    if address:
+                        active_algorithms.update(
+                            inbound_algorithms.get(f"ip:{address}", set())
+                        )
+                iface["negotiated-encryption-algo"] = format_unique_set(active_algorithms)
 
             # ------------------------------------------------------
             # -i / --ip flag → exclude interfaces without real IP
@@ -695,8 +858,9 @@ def find_matching_interfaces(
 
     output_dir = Path("output") / "if_info"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    error_path = save_error_log(error_lines, output_dir, timestamp)
-    print(f"[INFO] Saved error log: {error_path}")
+    if error_lines:
+        error_path = save_error_log(error_lines, output_dir, timestamp)
+        print(f"[INFO] Saved error log: {error_path}")
 
     if not matches:
         print("\n[INFO] No matching interfaces found.")
@@ -709,14 +873,14 @@ def find_matching_interfaces(
         )
         return
 
-    header = build_header()
+    header = build_header(display_fields)
     sep = "-" * max(120, len(header))
 
     print("\nMatched Interfaces\n------------------")
     print(header)
     print(sep)
     for m in matches:
-        print(build_row(m["hostname"], m["system_ip"], m["iface"]))
+        print(build_row(m["hostname"], m["system_ip"], m["iface"], display_fields))
 
     print_summary(
         total_matches=len(matches),
@@ -728,14 +892,14 @@ def find_matching_interfaces(
 
     # ===================== Output =====================
     if csv:
-        csv_path = save_matches_csv(matches, output_dir, timestamp)
+        csv_path = save_matches_csv(matches, output_dir, timestamp, display_fields)
         print(f"[INFO] Saved CSV: {csv_path}")
         print("\nDONE!\n")
         return
 
     if excel:
         try:
-            excel_path = save_matches_excel(matches, output_dir, timestamp)
+            excel_path = save_matches_excel(matches, output_dir, timestamp, display_fields)
         except RuntimeError as exc:
             print(f"[ERROR] {exc}")
             return
@@ -759,7 +923,10 @@ def find_matching_interfaces(
             f.write(header + "\n")
             f.write(sep + "\n")
             for m in items:
-                f.write(build_row(m["hostname"], m["system_ip"], m["iface"]) + "\n")
+                f.write(
+                    build_row(m["hostname"], m["system_ip"], m["iface"], display_fields)
+                    + "\n"
+                )
 
             if user_filters:
                 f.write("\nFilters: " + ", ".join(f"{k}={v}" for k, v in user_filters.items()) + "\n")
@@ -798,6 +965,11 @@ def main() -> None:
         action="store_true",
         help="Exclude interfaces with IP 0.0.0.0"
     )
+    parser.add_argument(
+        "--security-data",
+        action="store_true",
+        help="Include VPN 0 TLOC and unique inbound IPsec encryption data"
+    )
     
     args = parser.parse_args()
 
@@ -807,6 +979,7 @@ def main() -> None:
         excel=args.excel,
         relax=args.relax,
         ip=args.ip,
+        security_data=args.security_data,
     )
 
 
