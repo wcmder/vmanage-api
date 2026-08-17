@@ -201,6 +201,7 @@ note:
 -c and -e cannot be used together. Without either option, output is saved as one formatted TXT file per host.
 Excel highlighting does not mark RFC1918 private, loopback, link-local, reserved, or invalid addresses as public.
 Excel output requires openpyxl from requirements.txt.
+The SubnetMask column is enriched from /data/device/state/CEdgeInterface using system IP, VPN ID, and interface name. Controller masks are derived from CIDR-formatted ip-address values when available.
 examples:
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e

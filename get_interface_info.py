@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Tuple, Optional, Set
+from urllib.parse import quote_plus
 
 from sdwan_api import authenticate, api_get_with_backoff, prompt_for_system_ip_filter
 from conf import PROJECT_CONFIG
@@ -54,6 +55,7 @@ FILTER_FIELDS = {
 DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
     ("ifname", "IfName", 30),
     ("ip-address", "IP", 20),
+    ("ipv4-subnet-mask", "SubnetMask", 18),
     ("hwaddr", "MAC", 22),
     ("if-oper-status", "Oper", 30),
     ("if-admin-status", "Admin", 16),
@@ -311,6 +313,26 @@ def is_public_ip(value: Any) -> bool:
         return False
 
 
+def subnet_mask_from_cidr(value: Any) -> str:
+    """Return the dotted IPv4 mask from a CIDR address, or an empty string."""
+    try:
+        interface = ipaddress.ip_interface(str(value).strip())
+    except ValueError:
+        return ""
+    if interface.version != 4 or "/" not in str(value):
+        return ""
+    return str(interface.netmask)
+
+
+def interface_lookup_key(system_ip: Any, vpn_id: Any, ifname: Any) -> Tuple[str, str, str]:
+    """Build a normalized key shared by live and CEdge interface records."""
+    return (
+        _normalize(system_ip),
+        _normalize(vpn_id),
+        _normalize(ifname),
+    )
+
+
 def build_row(hostname: str, system_ip: str, iface: Dict[str, Any]) -> str:
     row = f"{fmt(hostname, HOST_W)} {fmt(system_ip, SYSIP_W)} "
     for key, _label, width in DISPLAY_FIELDS:
@@ -367,6 +389,51 @@ def parse_response_json(resp, url: str, debug_once: bool = False) -> Optional[Di
             print(f"[WARN] Non-JSON response for {url} status={status} content-type={ct}")
             print(f"[WARN] Body (first 400 chars): {body}\n")
         return None
+
+
+def fetch_cedge_subnet_masks(session, vmanage_host: str) -> Dict[Tuple[str, str, str], str]:
+    """Load all CEdge interface masks, following the state API pagination."""
+    base_url = f"{vmanage_host.rstrip('/')}/dataservice/data/device/state/CEdgeInterface"
+    masks: Dict[Tuple[str, str, str], str] = {}
+    start_id: Optional[str] = None
+    seen_start_ids: Set[str] = set()
+
+    while True:
+        url = f"{base_url}?count=1000"
+        if start_id is not None:
+            url += f"&startId={quote_plus(start_id)}"
+
+        response = api_get_with_backoff(session, url)
+        payload = parse_response_json(response, url)
+        if payload is None or not isinstance(payload.get("data"), list):
+            status = getattr(response, "status_code", "n/a") if response is not None else "n/a"
+            print(f"[WARN] Could not load CEdge subnet masks (status={status}).")
+            break
+
+        for record in payload["data"]:
+            mask = str(record.get("ipv4-subnet-mask") or "").strip()
+            if not mask or mask in {"-", "n/a"}:
+                continue
+            key = interface_lookup_key(
+                record.get("vmanage-system-ip") or record.get("vdevice-name"),
+                record.get("vpn-id"),
+                record.get("ifname"),
+            )
+            if all(key):
+                masks[key] = mask
+
+        page_info = payload.get("pageInfo") or {}
+        if not page_info.get("moreEntries"):
+            break
+
+        next_start_id = str(page_info.get("endId") or "").strip()
+        if not next_start_id or next_start_id in seen_start_ids:
+            print("[WARN] CEdge subnet-mask pagination stopped due to a missing/repeated endId.")
+            break
+        seen_start_ids.add(next_start_id)
+        start_id = next_start_id
+
+    return masks
 
 
 def print_summary(
@@ -516,6 +583,10 @@ def find_matching_interfaces(
     filtered_sys_ips = prompt_for_system_ip_filter(devices)
     user_filters = prompt_for_filters()
 
+    print("[INFO] Loading CEdge IPv4 subnet masks...")
+    cedge_subnet_masks = fetch_cedge_subnet_masks(session, vmanage_host)
+    print(f"[INFO] Loaded {len(cedge_subnet_masks)} CEdge subnet mask(s).\n")
+
     matches: List[Dict[str, Any]] = []
 
     dev_scanned = 0
@@ -598,7 +669,14 @@ def find_matching_interfaces(
 
         iface_seen += len(data)
 
-        for iface in data:
+        for iface_data in data:
+            iface = dict(iface_data)
+            mask = cedge_subnet_masks.get(
+                interface_lookup_key(system_ip, iface.get("vpn-id"), iface.get("ifname"))
+            )
+            if not mask:
+                mask = subnet_mask_from_cidr(iface.get("ip-address"))
+            iface["ipv4-subnet-mask"] = mask
 
             # ------------------------------------------------------
             # -i / --ip flag → exclude interfaces without real IP
