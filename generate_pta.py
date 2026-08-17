@@ -102,6 +102,11 @@ def save_token(
     return output_path
 
 
+def prompt_yes_no(message: str) -> bool:
+    """Return True only when the user explicitly answers yes."""
+    return input(message).strip().lower() in {"y", "yes"}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Request a JWT access token from Cisco SD-WAN Manager"
@@ -116,8 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--service",
-        required=True,
-        help="Destination keyring service used to store the JWT",
+        help="Optional destination keyring service used if keyring storage is selected",
     )
     parser.add_argument(
         "--user",
@@ -179,7 +183,6 @@ def main() -> int:
             duration,
             generated_at,
         )
-        keyring.set_password(args.service, args.user, token)
     except (KeyError, ValueError, RuntimeError, keyring.errors.KeyringError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
@@ -187,7 +190,20 @@ def main() -> int:
     if args.json:
         print(json.dumps(response_json, indent=2))
     print(f"[INFO] Token saved to: {output_path}")
-    print(f"[INFO] Token stored in keyring: service={args.service!r}, user={args.user!r}")
+
+    if prompt_yes_no("Store JWT in keyring? (y/N): "):
+        service = args.service or input("Keyring service name: ").strip()
+        if not service:
+            print("[ERROR] Keyring service name cannot be empty", file=sys.stderr)
+            return 2
+        try:
+            keyring.set_password(service, args.user, token)
+        except keyring.errors.KeyringError as exc:
+            print(f"[ERROR] Failed to store token in keyring: {exc}", file=sys.stderr)
+            return 2
+        print(f"[INFO] Token stored in keyring: service={service!r}, user={args.user!r}")
+    else:
+        print("[INFO] Keyring storage skipped.")
     return 0
 
 
