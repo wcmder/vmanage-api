@@ -203,7 +203,7 @@ note:
 Excel highlighting does not mark RFC1918 private, loopback, link-local, reserved, or invalid addresses as public.
 Excel output requires openpyxl from requirements.txt.
 The SubnetMask column is enriched from /data/device/state/CEdgeInterface using system IP, VPN ID, and interface name. Controller masks are derived from CIDR-formatted ip-address values when available.
-With --security-data, VPN 0 interfaces are enriched from /device/omp/tlocs/advertised by matching the interface IP to tloc-private-ip. The report adds Encap, TLOC-Public-IP, Color, and NegotiatedEncrypt. NegotiatedEncrypt is the unique set of active /device/ipsec/inbound algorithms matched by local TLOC color and local destination IP (private or public). Advertised tloc-encrypt-type and tloc-auth-type values are intentionally omitted. These API calls and columns are skipped without the flag.
+With --security-data, router VPN 0 interfaces are enriched from /device/omp/tlocs/advertised by matching the interface IP to tloc-private-ip. The report adds Encap, TLOC-Public-IP, Color, and NegotiatedEncrypt. NegotiatedEncrypt is the unique set of active /device/ipsec/inbound algorithms matched by local TLOC color and local destination IP (private or public). Advertised tloc-encrypt-type and tloc-auth-type values are intentionally omitted. These API calls and columns are skipped without the flag, and security collection is always skipped for vManage, vSmart, and Validator/vBond controllers.
 examples:
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e

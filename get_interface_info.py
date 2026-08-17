@@ -355,6 +355,29 @@ def normalize_ip(value: Any) -> str:
         return text.lower()
 
 
+def is_controller_device(device: Dict[str, Any]) -> bool:
+    """Identify SD-WAN controllers from common inventory role fields."""
+    role_values = {
+        _normalize(device.get(field))
+        for field in ("device-type", "deviceType", "personality", "device-role", "deviceRole")
+    }
+    controller_names = {
+        "vmanage",
+        "manager",
+        "sdwan-manager",
+        "vsmart",
+        "vbond",
+        "validator",
+        "controller",
+    }
+    return any(
+        role in controller_names
+        or any(name in role for name in ("vmanage", "sdwan-manager", "vsmart", "vbond", "validator"))
+        for role in role_values
+        if role
+    )
+
+
 def build_row(
     hostname: str,
     system_ip: str,
@@ -808,7 +831,7 @@ def find_matching_interfaces(
         )
         advertised_tlocs: Dict[str, Dict[str, Any]] = {}
         inbound_algorithms: Dict[str, Set[str]] = {}
-        if security_data and has_vpn0_ip:
+        if security_data and has_vpn0_ip and not is_controller_device(dev):
             advertised_tlocs = fetch_advertised_tlocs(session, vmanage_host, system_ip)
             inbound_algorithms = fetch_inbound_encryption_algorithms(
                 session, vmanage_host, system_ip
