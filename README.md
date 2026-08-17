@@ -168,7 +168,7 @@ flags
 1. -p project, default to dos
 
 
-#--- generate_pta ---
+#--- generate_pat ---
 Requests a JWT from the selected Cisco SD-WAN Manager /jwt/login endpoint.
 flags
 1. -p, --project, project from conf.py, default to dos
@@ -184,10 +184,10 @@ The SD-WAN Manager maximum token duration is 1,800 seconds, so day values must r
 The token, UTC generation/expiration details, and selected keyring service/username are saved to a unique output/<project>/token_<YYYYMMDD_HHMMSS_microseconds>.txt file with owner-only permissions, so later runs do not overwrite earlier tokens. If keyring storage is skipped, both keyring fields say not stored.
 After saving the file, the script asks whether to store the JWT in keyring. If accepted, --user defaults to token and the script prompts for a service name when --service was omitted.
 examples:
-   env-csdwanapi/bin/python ./generate_pta.py -p dos
-   env-csdwanapi/bin/python ./generate_pta.py -p dos -m 15
-   env-csdwanapi/bin/python ./generate_pta.py -p dos -d 0.020833333333333332
-   env-csdwanapi/bin/python ./generate_pta.py -p dos --service dos_jwt --user token
+   env-csdwanapi/bin/python ./generate_pat.py -p dos
+   env-csdwanapi/bin/python ./generate_pat.py -p dos -m 15
+   env-csdwanapi/bin/python ./generate_pat.py -p dos -d 1
+   env-csdwanapi/bin/python ./generate_pat.py -p dos --service dos_jwt --user token
 
 
 #--- interface_info ---
