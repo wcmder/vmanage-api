@@ -95,10 +95,11 @@ def save_token(
     duration_seconds: int,
     generated_at: datetime,
 ) -> Path:
-    """Save the token and its validity details under output/<project>/token.txt."""
+    """Save the token to a timestamped file under output/<project>."""
     output_dir = Path("output") / project
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / "token.txt"
+    timestamp = generated_at.strftime("%Y%m%d_%H%M%S_%f")
+    output_path = output_dir / f"token_{timestamp}.txt"
     expires_at = generated_at + timedelta(seconds=duration_seconds)
 
     output_path.write_text(
@@ -197,7 +198,7 @@ def main() -> int:
             duration,
             verify=args.verify_tls,
         )
-        generated_at = datetime.now(timezone.utc).replace(microsecond=0)
+        generated_at = datetime.now(timezone.utc)
         output_path = save_token(
             project,
             token,
@@ -210,7 +211,6 @@ def main() -> int:
 
     if args.json:
         print(json.dumps(response_json, indent=2))
-    print(f"[INFO] Token saved to: {output_path}")
 
     if prompt_yes_no("Store JWT in keyring? (y/N): "):
         service = args.service or input("Keyring service name: ").strip()
@@ -225,6 +225,7 @@ def main() -> int:
         print(f"[INFO] Token stored in keyring: service={service!r}, user={args.user!r}")
     else:
         print("[INFO] Keyring storage skipped.")
+    print(f"[INFO] Token file saved successfully: {output_path}")
     return 0
 
 
