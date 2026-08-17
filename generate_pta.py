@@ -7,7 +7,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import keyring
 import requests
@@ -17,16 +17,34 @@ from conf import PROJECT_CONFIG
 
 
 SECONDS_PER_DAY = 86_400
-MAX_TOKEN_DAYS = 7
+MAX_TOKEN_SECONDS = 1_800
 
 
-def days_to_seconds(days: float) -> int:
-    """Convert a positive duration of at most seven days into seconds."""
-    if days <= 0:
-        raise ValueError("Token duration must be greater than zero days")
-    if days > MAX_TOKEN_DAYS:
-        raise ValueError(f"Token duration cannot exceed {MAX_TOKEN_DAYS} days")
-    return int(days * SECONDS_PER_DAY)
+def validate_duration(duration: int) -> int:
+    """Validate a token duration accepted by SD-WAN Manager."""
+    if duration < 1:
+        raise ValueError("Token duration must be at least one second")
+    if duration > MAX_TOKEN_SECONDS:
+        raise ValueError(
+            f"Token duration cannot exceed {MAX_TOKEN_SECONDS} seconds (30 minutes)"
+        )
+    return duration
+
+
+def duration_to_seconds(
+    days: Optional[float] = None,
+    minutes: Optional[float] = None,
+) -> int:
+    """Convert the selected duration unit to validated whole seconds."""
+    if days is not None:
+        value = days * SECONDS_PER_DAY
+    else:
+        value = (30 if minutes is None else minutes) * 60
+
+    rounded_value = round(value)
+    if abs(value - rounded_value) > 1e-6:
+        raise ValueError("Token duration must resolve to a whole number of seconds")
+    return validate_duration(rounded_value)
 
 
 def request_jwt(
@@ -74,7 +92,6 @@ def request_jwt(
 def save_token(
     project: str,
     token: str,
-    days: float,
     duration_seconds: int,
     generated_at: datetime,
 ) -> Path:
@@ -89,7 +106,6 @@ def save_token(
             [
                 f"project: {project}",
                 f"generated_at_utc: {generated_at.isoformat()}",
-                f"duration_days: {days:g}",
                 f"duration_seconds: {duration_seconds}",
                 f"expires_at_utc: {expires_at.isoformat()}",
                 f"token: {token}",
@@ -112,12 +128,18 @@ def build_parser() -> argparse.ArgumentParser:
         description="Request a JWT access token from Cisco SD-WAN Manager"
     )
     parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
-    parser.add_argument(
+    duration_group = parser.add_mutually_exclusive_group()
+    duration_group.add_argument(
         "-d",
         "--days",
         type=float,
-        default=7,
-        help=f"Token validity in days, up to {MAX_TOKEN_DAYS} (default: 7)",
+        help="Token validity in days; fractional values are accepted",
+    )
+    duration_group.add_argument(
+        "-m",
+        "--minutes",
+        type=float,
+        help="Token validity in minutes (default: 30)",
     )
     parser.add_argument(
         "--service",
@@ -153,7 +175,7 @@ def main() -> int:
         return 2
 
     try:
-        duration = days_to_seconds(args.days)
+        duration = duration_to_seconds(args.days, args.minutes)
         username = config["keyring_id"]
         service = config["keyring_service"]
         password = keyring.get_password(service, username)
@@ -179,7 +201,6 @@ def main() -> int:
         output_path = save_token(
             project,
             token,
-            args.days,
             duration,
             generated_at,
         )
