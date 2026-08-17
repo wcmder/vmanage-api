@@ -198,17 +198,20 @@ flags
 4. -r, --relax, match any part of the interface name
 5. -i, --ip, ignore interfaces whose IP is 0.0.0.0, blank, None, -, or n/a
 6. --security-data, include VPN 0 TLOC fields and the unique set of negotiated inbound IPsec encryption algorithms
+7. --port-status, include if-oper-status, if-admin-status, auto-negotiate, negotiated-duplex-mode, negotiated-port-speed, and speed-mbps columns
 note:
 -c and -e cannot be used together. Without either option, output is saved as one formatted TXT file per host.
 Excel highlighting does not mark RFC1918 private, loopback, link-local, reserved, or invalid addresses as public.
 Excel output requires openpyxl from requirements.txt.
 The SubnetMask column is enriched from /data/device/state/CEdgeInterface using system IP, VPN ID, and interface name. Controller masks are derived from CIDR-formatted ip-address values when available.
 With --security-data, router VPN 0 interfaces are enriched from /device/omp/tlocs/advertised by matching the interface IP to tloc-private-ip. The report adds Encap, TLOC-Public-IP, Color, and NegotiatedEncrypt. NegotiatedEncrypt is the unique set of active /device/ipsec/inbound algorithms matched by local TLOC color and local destination IP (private or public). Advertised tloc-encrypt-type and tloc-auth-type values are intentionally omitted. These API calls and columns are skipped without the flag, and security collection is always skipped for vManage, vSmart, and Validator/vBond controllers.
+Port status, administrative status, negotiation, duplex, and speed columns are omitted unless --port-status is used. These fields remain available as interactive filters even when their report columns are hidden.
 examples:
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --security-data
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --port-status
 
 
 #--- db_backup ---

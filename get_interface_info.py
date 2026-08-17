@@ -57,14 +57,18 @@ DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
     ("ip-address", "IP", 20),
     ("ipv4-subnet-mask", "SubnetMask", 18),
     ("hwaddr", "MAC", 22),
+]
+
+PORT_STATUS_DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
     ("if-oper-status", "Oper", 30),
     ("if-admin-status", "Admin", 16),
-
     ("auto-negotiate", "AutoNeg", 10),
     ("negotiated-duplex-mode", "NegDuplex", 12),
     ("negotiated-port-speed", "NegSpeed", 12),
     ("speed-mbps", "SpeedMbps", 10),
+]
 
+TRAILING_DISPLAY_FIELDS: List[Tuple[str, str, int]] = [
     ("vpn-id", "VPN", 5),
 ]
 
@@ -716,6 +720,7 @@ def find_matching_interfaces(
     relax: bool = False,
     ip: bool = False,
     security_data: bool = False,
+    port_status: bool = False,
 ) -> None:
     if project not in PROJECT_CONFIG:
         print(f"[ERROR] Unknown project '{project}'.")
@@ -736,7 +741,12 @@ def find_matching_interfaces(
 
     filtered_sys_ips = prompt_for_system_ip_filter(devices)
     user_filters = prompt_for_filters()
-    display_fields = DISPLAY_FIELDS + (SECURITY_DISPLAY_FIELDS if security_data else [])
+    display_fields = (
+        DISPLAY_FIELDS
+        + (PORT_STATUS_DISPLAY_FIELDS if port_status else [])
+        + TRAILING_DISPLAY_FIELDS
+        + (SECURITY_DISPLAY_FIELDS if security_data else [])
+    )
 
     print("[INFO] Loading CEdge IPv4 subnet masks...")
     cedge_subnet_masks = fetch_cedge_subnet_masks(session, vmanage_host)
@@ -993,6 +1003,11 @@ def main() -> None:
         action="store_true",
         help="Include VPN 0 TLOC and unique inbound IPsec encryption data"
     )
+    parser.add_argument(
+        "--port-status",
+        action="store_true",
+        help="Include interface status, negotiation, duplex, and speed columns"
+    )
     
     args = parser.parse_args()
 
@@ -1003,6 +1018,7 @@ def main() -> None:
         relax=args.relax,
         ip=args.ip,
         security_data=args.security_data,
+        port_status=args.port_status,
     )
 
 
