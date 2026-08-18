@@ -179,7 +179,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch BFD sessions from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., darpa, dos, or tron; default: tron)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
     parser.add_argument("-m", "--count-peers", action="store_true", help="Show count of each dst-ip (peer)")
     parser.add_argument(
         "-r",

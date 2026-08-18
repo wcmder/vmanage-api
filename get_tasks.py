@@ -6,7 +6,7 @@ import argparse
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch Task from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., darpa, dos, or tron; default: tron)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
     args = parser.parse_args()
 
     project = args.project.strip().lower()

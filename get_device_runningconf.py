@@ -12,7 +12,7 @@ def main():
         "-p",
         "--project",
         default="tron",
-        help="Project name (e.g., darpa, dos, or tron; default: tron)",
+        help="Project name (e.g., btn or tron; default: tron)",
     )
     parser.add_argument(
         "-a",

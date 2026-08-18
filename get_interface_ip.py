@@ -14,7 +14,7 @@ def main(interface):
         "-p",
         "--project",
         default="tron",
-        help="Project name (e.g., darpa, dos, or tron; default: tron)",
+        help="Project name (e.g., btn or tron; default: tron)",
     )
     args = parser.parse_args()
 
