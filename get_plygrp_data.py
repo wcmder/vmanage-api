@@ -223,7 +223,7 @@ def build_project_config(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Export JSONs for UX 2.0 Policy Groups")
-    parser.add_argument("-p", "--project", default="dos")
+    parser.add_argument("-p", "--project", default="tron")
     parser.add_argument("--name-contains")
     parser.add_argument("--solution", default="sdwan", help="Policy group solution filter (default: sdwan)")
     parser.add_argument(

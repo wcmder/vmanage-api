@@ -976,7 +976,7 @@ def main() -> None:
             "vManage interface matcher with per-host TXT, combined CSV, or formatted Excel output"
         )
     )
-    parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
     output_group = parser.add_mutually_exclusive_group()
     output_group.add_argument(
         "-c", "--csv",

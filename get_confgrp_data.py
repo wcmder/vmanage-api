@@ -174,7 +174,7 @@ def build_project_config(args):
 
 def main():
     ap = argparse.ArgumentParser(description="Export CSVs for UX 2.0 Configuration Groups (20.15+)")
-    ap.add_argument("-p", "--project", default="dos")
+    ap.add_argument("-p", "--project", default="tron")
     ap.add_argument("--name-contains")
     ap.add_argument("--outdir", type=pathlib.Path,
                     default=pathlib.Path("output") / "config_groups_csv")

@@ -335,7 +335,7 @@ def print_events(data, raw=False):
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch vManage events by system IP and event type")
-    parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
     parser.add_argument("--hours", type=int, default=24, help="Look back this many hours (default: 24)")
     parser.add_argument(
         "--minutes",

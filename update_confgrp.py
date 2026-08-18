@@ -151,7 +151,7 @@ def build_put_payload(group, vars_resp, updates):
 
 def main():
     parser = argparse.ArgumentParser(description="Update UX 2.0 config-group device variable values")
-    parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
     parser.add_argument("--group", help="Only process one config-group name from conf.py")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true", help="Build and print payloads without PUT")

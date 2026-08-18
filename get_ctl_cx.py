@@ -161,7 +161,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch Control Connections from vManage")
-    parser.add_argument("-p", "--project", default="dos", help="Project name (e.g., darpa or dos, default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., darpa, dos, or tron; default: tron)")
     parser.add_argument("-c", "--controllers", action="store_true", help="Only get the controllers state")
     parser.add_argument("--loop", action="store_true", help="Repeat prompts and collection without reauthenticating")
     args = parser.parse_args()

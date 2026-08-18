@@ -13,8 +13,8 @@ def main(interface):
     parser.add_argument(
         "-p",
         "--project",
-        default="dos",
-        help="Project name (e.g., darpa or dos, default: dos)",
+        default="tron",
+        help="Project name (e.g., darpa, dos, or tron; default: tron)",
     )
     args = parser.parse_args()
 

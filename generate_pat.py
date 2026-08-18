@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Request a JWT access token from Cisco SD-WAN Manager"
     )
-    parser.add_argument("-p", "--project", default="dos", help="Project name (default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
     duration_group = parser.add_mutually_exclusive_group()
     duration_group.add_argument(
         "-d",

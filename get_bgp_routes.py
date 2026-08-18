@@ -10,7 +10,7 @@ RESET = "\033[0m"
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch BGP routes from vManage")
-    parser.add_argument("-p", "--project", default="dos", help="Project name (e.g., darpa or dos, default: dos)")
+    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., darpa, dos, or tron; default: tron)")
     parser.add_argument("-l", "--local", action="store_true", help="only local BGP routes")
     args = parser.parse_args()
 

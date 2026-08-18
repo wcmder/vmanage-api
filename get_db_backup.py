@@ -192,8 +192,8 @@ def main() -> int:
     parser.add_argument(
         "-p",
         "--project",
-        default="dos",
-        help="Project name (default: dos)",
+        default="tron",
+        help="Project name (default: tron)",
     )
 
     parser.add_argument(
