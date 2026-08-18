@@ -18,10 +18,12 @@ def _looks_like_html(resp) -> bool:
 def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeout=60):
     """
     Returns a Response object except on connection-level exceptions.
-    Retries only on 429. Final 429 Response is returned after max_retries.
+    Retries on 429 and retries once after session reauthentication on 401.
+    Final 429/401 Response is returned when recovery is unsuccessful.
     """
     delay = backoff_factor
     last_resp = None
+    reauth_attempted = False
 
     for attempt in range(max_retries):
         try:
@@ -35,6 +37,16 @@ def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeou
         except Exception as e:
             print(f"[WARN] Request error for {url}: {e}")
             return None
+
+        if resp.status_code == 401 and not reauth_attempted:
+            reauthenticate = getattr(session, "_sdwan_reauthenticate", None)
+            if callable(reauthenticate):
+                reauth_attempted = True
+                print(f"[WARN] 401 Unauthorized for {url}; reauthenticating with project credentials.")
+                if reauthenticate():
+                    print("[INFO] Reauthentication succeeded; retrying the API request.")
+                    continue
+                print("[ERROR] Reauthentication failed; the API request will not be retried.")
 
         # If we get redirected or HTML, it's often "not authenticated" in 20.18
         # (You can choose to treat it as a hard failure here or let callers decide.)
@@ -208,6 +220,53 @@ def authenticate(project_config):
 
     s = requests.Session()
     s.headers.update({"User-Agent": "sdwan-api/compat"})
+
+    def reauthenticate() -> bool:
+        fresh_secret = keyring.get_password(keyring_service, keyring_id)
+        if not fresh_secret:
+            print(
+                f"[ERROR] No keyring secret found for service '{keyring_service}' "
+                f"and user '{keyring_id}'."
+            )
+            return False
+
+        if requires_pin:
+            print("[INFO] The JWT expired or was rejected; a fresh PIN is required.")
+            fresh_pin = getpass.getpass(keyring_id + " Okta pin: ")
+        else:
+            fresh_pin = ""
+
+        s.headers.pop("Authorization", None)
+        s.headers.pop("X-XSRF-TOKEN", None)
+        s.cookies.clear()
+
+        refreshed = _jwt_login(
+            s,
+            base,
+            keyring_id,
+            fresh_secret + fresh_pin,
+            verify,
+            duration=jwt_duration,
+        )
+        if refreshed.ok:
+            print("[INFO] Reauthenticated via JWT.")
+            return True
+
+        print(f"[JWT] {refreshed.reason} (status={refreshed.status_code})")
+        if not refreshed.should_fallback:
+            return False
+
+        try:
+            _session_login_and_xsrf(
+                s, base, keyring_id, fresh_secret + fresh_pin, verify
+            )
+        except SystemExit as exc:
+            print(str(exc))
+            return False
+        print("[INFO] Reauthenticated via session (JSESSIONID + XSRF).")
+        return True
+
+    s._sdwan_reauthenticate = reauthenticate
 
     # Try JWT first (20.18.1+). Docs: JWT supported starting 20.18.1.  
     res = _jwt_login(s, base, keyring_id, password, verify, duration=jwt_duration)

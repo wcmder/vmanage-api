@@ -13,7 +13,7 @@ Features:
 - Match interfaces
 - Pretty aligned console output (wide columns + truncation)
 - Save ONE FILE PER HOST:
-    output/<hostname>_if_info_<YYYYMMDD_HHMM>.txt
+    output/reports/<hostname>_if_info_<YYYYMMDD_HHMM>.txt
 """
 
 import argparse
@@ -889,7 +889,7 @@ def find_matching_interfaces(
                     "iface": iface,
                 })
 
-    output_dir = Path("output") / "if_info"
+    output_dir = Path("output") / "reports"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
     if error_lines:
         error_path = save_error_log(error_lines, output_dir, timestamp)

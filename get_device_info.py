@@ -278,7 +278,7 @@ def main():
     # ----------------------------------------------------------
     # SAVE CSV
     # ----------------------------------------------------------
-    output_dir = "output"
+    output_dir = os.path.join("output", "reports")
     os.makedirs(output_dir, exist_ok=True)
 
     now = datetime.now().strftime("%Y%m%d_%H%M")
