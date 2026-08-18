@@ -3,12 +3,12 @@
 Combine one or more columns from file B into file A based on matching key columns.
 
 Workflow:
-1) Pick file A from output/if_info
-2) Pick file B from output/if_info
+1) Pick file A from output/reports
+2) Pick file B from output/reports
 3) Pick one or more match columns from A
 4) Pick the corresponding match columns from B (in the same order)
 5) Pick one or more source columns from B to copy into A
-6) Save merged output as a new CSV in output/if_info
+6) Save merged output as a new CSV in output/reports
 """
 
 import csv
@@ -18,7 +18,7 @@ from typing import Dict, List, Tuple
 
 
 BASE_DIR = Path(__file__).resolve().parent
-IF_INFO_DIR = BASE_DIR / "output" / "if_info"
+REPORTS_DIR = BASE_DIR / "output" / "reports"
 
 
 def list_csv_files(folder: Path) -> List[Path]:
@@ -106,13 +106,13 @@ def build_key_to_values(
 
 
 def main() -> None:
-    if not IF_INFO_DIR.exists():
-        print(f"[ERROR] Directory not found: {IF_INFO_DIR}")
+    if not REPORTS_DIR.exists():
+        print(f"[ERROR] Directory not found: {REPORTS_DIR}")
         return
 
-    files = list_csv_files(IF_INFO_DIR)
+    files = list_csv_files(REPORTS_DIR)
     if len(files) < 2:
-        print("[ERROR] Need at least 2 CSV files in output/if_info.")
+        print("[ERROR] Need at least 2 CSV files in output/reports.")
         return
 
     file_labels = [p.name for p in files]
@@ -123,7 +123,7 @@ def main() -> None:
     file_b_name = b_candidates[idx_b_local]
 
     file_a = files[idx_a]
-    file_b = IF_INFO_DIR / file_b_name
+    file_b = REPORTS_DIR / file_b_name
 
     rows_a, headers_a = read_csv(file_a)
     rows_b, headers_b = read_csv(file_b)
@@ -182,7 +182,7 @@ def main() -> None:
     out_name = out_name_input or default_out_name
     if not out_name.lower().endswith(".csv"):
         out_name = f"{out_name}.csv"
-    out_path = IF_INFO_DIR / out_name
+    out_path = REPORTS_DIR / out_name
 
     out_headers = headers_a[:]
     for source_col in source_cols_b:
