@@ -17,6 +17,127 @@
    deactivate
 
 
+#--- air-gapped Python setup with wheelhouse ---
+The offline computer must already have Python 3 installed. If it does not, download the official Python installer on an internet-connected computer and transfer it with the project. A wheelhouse contains Python modules, not the Python interpreter.
+
+The internet-connected staging computer should use the same operating system, CPU architecture, and Python major/minor version as the air-gapped computer. For example, build Linux x86_64 Python 3.12 wheels for a Linux x86_64 Python 3.12 target. Do not build a macOS wheelhouse for Windows or Linux.
+
+1. On the internet-connected staging computer, open the project directory and create the wheelhouse:
+
+   Bash:
+
+   ```bash
+   python3 --version
+   python3 -m pip install --upgrade pip
+   mkdir -p wheelhouse
+   python3 -m pip download --only-binary=:all: --dest wheelhouse -r requirements.txt
+   python3 -m pip download --only-binary=:all: --dest wheelhouse pip setuptools wheel
+   ```
+
+   PowerShell:
+
+   ```powershell
+   py -3 --version
+   py -3 -m pip install --upgrade pip
+   New-Item -ItemType Directory -Path wheelhouse -Force
+   py -3 -m pip download --only-binary=:all: --dest wheelhouse -r requirements.txt
+   py -3 -m pip download --only-binary=:all: --dest wheelhouse pip setuptools wheel
+   ```
+
+   `pip download` resolves and downloads the transitive dependencies as well as the modules listed directly in `requirements.txt`. `--only-binary=:all:` ensures the offline installation will not require compilers or internet access. If no compatible wheel exists, this command fails on the connected computer so the compatibility issue can be resolved before transfer.
+
+2. Transfer the entire project, including these items, to approved removable media or your authorized transfer system:
+
+   ```text
+   CiscoSDWAN-API/
+   ├── requirements.txt
+   ├── wheelhouse/
+   └── *.py
+   ```
+
+   Bash archive command:
+
+   ```bash
+   tar -czf CiscoSDWAN-API-offline.tar.gz CiscoSDWAN-API/
+   ```
+
+   PowerShell archive command:
+
+   ```powershell
+   Compress-Archive -Path CiscoSDWAN-API -DestinationPath CiscoSDWAN-API-offline.zip
+   ```
+
+3. On the air-gapped computer, enter the transferred project directory and create a clean virtual environment:
+
+   Bash (macOS/Linux):
+
+   ```bash
+   python3 -m venv env-csdwanapi
+   source env-csdwanapi/bin/activate
+   ```
+
+   PowerShell (Windows):
+
+   ```powershell
+   py -3 -m venv env-csdwanapi
+   .\env-csdwanapi\Scripts\Activate.ps1
+   ```
+
+4. From the project root containing both `requirements.txt` and `wheelhouse/`, install the packaging tools and every project dependency strictly from the local wheelhouse:
+
+   Bash:
+
+   ```bash
+   cd /path/to/CiscoSDWAN-API
+   ls requirements.txt wheelhouse
+   python -m pip install --no-index --find-links=wheelhouse --upgrade pip setuptools wheel
+   python -m pip install --no-index --find-links=wheelhouse -r requirements.txt
+   ```
+
+   PowerShell:
+
+   ```powershell
+   Set-Location C:\path\to\CiscoSDWAN-API
+   Get-Item requirements.txt, wheelhouse
+   python -m pip install --no-index --find-links=wheelhouse --upgrade pip setuptools wheel
+   python -m pip install --no-index --find-links=wheelhouse -r requirements.txt
+   ```
+
+   `--no-index` prevents pip from contacting PyPI. Do not omit it on the air-gapped computer.
+
+5. Verify the offline environment:
+
+   Bash:
+
+   ```bash
+   python -m pip check
+   python -c "import requests, urllib3, keyring, paramiko, openpyxl; print('All required modules imported successfully')"
+   ```
+
+   PowerShell:
+
+   ```powershell
+   python -m pip check
+   python -c "import requests, urllib3, keyring, paramiko, openpyxl; print('All required modules imported successfully')"
+   ```
+
+6. Run a script with the environment activated, or call its Python executable directly:
+
+   Bash:
+
+   ```bash
+   python get_interface_info.py --help
+   env-csdwanapi/bin/python get_interface_info.py --help
+   ```
+
+   PowerShell:
+
+   ```powershell
+   python .\get_interface_info.py --help
+   .\env-csdwanapi\Scripts\python.exe .\get_interface_info.py --help
+   ```
+
+
 #-- keyring (Mac and Win) --
 1. setup kerying secret in command line - set password
    python3 -c 'import keyring; keyring.set_password("service_name", "user_name", "password")'
