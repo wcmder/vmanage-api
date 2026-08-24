@@ -32,6 +32,7 @@ The internet-connected staging computer should use the same operating system, CP
    mkdir -p wheelhouse
    python3 -m pip download --only-binary=:all: --dest wheelhouse -r requirements.txt
    python3 -m pip download --only-binary=:all: --dest wheelhouse pip setuptools wheel
+   python3 -m pip install --dry-run --ignore-installed --no-index --find-links=wheelhouse -r requirements.txt
    ```
 
    PowerShell:
@@ -42,9 +43,11 @@ The internet-connected staging computer should use the same operating system, CP
    New-Item -ItemType Directory -Path wheelhouse -Force
    py -3 -m pip download --only-binary=:all: --dest wheelhouse -r requirements.txt
    py -3 -m pip download --only-binary=:all: --dest wheelhouse pip setuptools wheel
+   py -3 -m pip install --dry-run --ignore-installed --no-index --find-links=wheelhouse -r requirements.txt
    ```
 
    `pip download` resolves and downloads the transitive dependencies as well as the modules listed directly in `requirements.txt`. `--only-binary=:all:` ensures the offline installation will not require compilers or internet access. If no compatible wheel exists, this command fails on the connected computer so the compatibility issue can be resolved before transfer.
+   The `--dry-run --ignore-installed` command then verifies that `requirements.txt` can be resolved entirely from the completed `wheelhouse/`, without installing packages, relying on packages already installed on the staging computer, or contacting PyPI.
 
 2. Transfer the entire project, including these items, to approved removable media or your authorized transfer system:
 
