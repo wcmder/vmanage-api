@@ -168,7 +168,7 @@ note:
 
 #--- bfd_sessions ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -m count the occurrence of same BFD IP
 3. -r restricted, only output the bfd peers with all the system-ip during input if such
 4. --loop, repeat prompts and collection without reauthenticating
@@ -176,7 +176,7 @@ flags
 
 #--- ctl cx ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -c skip system ip prompt, directly pull controllers
 3. --loop, repeat prompts and collection without reauthenticating
 note:  
@@ -186,29 +186,29 @@ grep syntax to find interested public or private ip from remote color -
 
 #--- bgp_routes ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -l local route, exclue omp to bgp redistribtued
 
 
 #--- omp_routes ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 
 
 #--- interface_ip ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 
 
 #--- confgrp_data ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -a archive, move csv to archive folder
 
 
 #--- plygrp_data ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --name-contains, only export policy groups whose name contains this text
 3. --solution, policy group solution filter, default sdwan
 4. --outdir, output folder, default output/policy_groups_json
@@ -225,7 +225,7 @@ policy groups with no associated devices are skipped.
 
 #--- update_confgrp ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --group, only process one config-group name from conf.py under the selected project
 3. --yes, skip confirmation prompt
 4. --dry-run, build and print payloads without PUT/deploy
@@ -238,12 +238,12 @@ conf.py confgrps is project-scoped:
            ]
        }
    }
-default project is dos; add confgrps["dos"] or use -p to select a project listed under confgrps.
+default project is tron; add confgrps["tron"] or use -p to select a project listed under confgrps.
 
 
 #--- update_plygrp ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --group, only process one policy-group name from conf.py under the selected project
 3. --yes, skip confirmation prompt
 4. --dry-run, build and print payloads without PUT/deploy
@@ -289,7 +289,7 @@ Multiple entries are applied to the same original parcel and sent in one PUT, so
 
 #--- device_info ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 note:
 CSV reports are saved under output/reports/.
 
@@ -297,7 +297,7 @@ CSV reports are saved under output/reports/.
 #--- generate_pat ---
 Requests a JWT from the selected Cisco SD-WAN Manager /jwt/login endpoint.
 flags
-1. -p, --project, project from conf.py, default to dos
+1. -p, --project, project from conf.py, default to tron
 2. -d, --days, token duration in days; fractional values are accepted
 3. -m, --minutes, token duration in minutes
 4. --service, optional destination keyring service name
@@ -318,7 +318,7 @@ examples:
 
 #--- interface_info ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -c, --csv, save to one combined CSV file
 3. -e, --excel, save to one combined Excel (.xlsx) file; globally routable public IPs in the ip-address column use red text
 4. -r, --relax, match any part of the interface name
@@ -344,7 +344,7 @@ examples:
 
 #--- db_backup ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --timeout (not really used, this ssh timeout)
 note: 
 hard set timer for ssh in run_batch to support longer time to run backup cmd
@@ -358,14 +358,14 @@ PIN is not supported yet, ssh (requires Py_ssh) and scp use the same credentail
 
 #--- wanif ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 note:
 this gets the SPI remaining lifetime
 
 
 #--- get_event ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --hours, look back this many hours, default 24
 3. --minutes, look back this many minutes, overrides --hours
 4. --page-size, number of events to request, default 100
@@ -387,7 +387,7 @@ saved JSON formats entry_time and statcycletime as readable time strings.
 
 #--- get_stats_approute ---
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. --hours, look back this many hours, default 24
 3. --minutes, look back this many minutes, overrides --hours
 4. --detail, use detail tunnel stats instead of summary
@@ -409,5 +409,5 @@ example:
 
 #-- speed_test --#
 flags
-1. -p project, default to dos
+1. -p project, default to tron
 2. -dubug, enable payload print out
