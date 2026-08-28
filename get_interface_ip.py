@@ -4,7 +4,7 @@ import csv
 import time
 from datetime import datetime
 from sdwan_api import authenticate, api_get_with_backoff
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 
 
@@ -13,8 +13,8 @@ def main(interface):
     parser.add_argument(
         "-p",
         "--project",
-        default="tron",
-        help="Project name (e.g., btn or tron; default: tron)",
+        default=DEFAULT_PROJECT,
+        help="Project name (default: %(default)s)",
     )
     args = parser.parse_args()
 

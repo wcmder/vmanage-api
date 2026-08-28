@@ -2,7 +2,7 @@ import os
 import json
 from datetime import datetime
 from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx, run_loop
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 
 BLUE = "\033[34m"
@@ -161,7 +161,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch Control Connections from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("-c", "--controllers", action="store_true", help="Only get the controllers state")
     parser.add_argument("--loop", action="store_true", help="Repeat prompts and collection without reauthenticating")
     args = parser.parse_args()

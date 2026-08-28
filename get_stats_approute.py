@@ -7,7 +7,7 @@ import re
 import time
 from datetime import datetime
 
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 from sdwan_api import authenticate, prompt_for_system_ip_filter
 
 
@@ -375,7 +375,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Fetch app-route tunnel summary stats by system IP"
     )
-    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("--hours", type=int, default=24, help="Look back this many hours (default: 24)")
     parser.add_argument(
         "--minutes",

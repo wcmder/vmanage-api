@@ -2,7 +2,7 @@ import os
 import json
 from datetime import datetime
 from sdwan_api import authenticate, get_bgp_routes
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 
 BLUE = "\033[34m"
@@ -10,7 +10,7 @@ RESET = "\033[0m"
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch BGP routes from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("-l", "--local", action="store_true", help="only local BGP routes")
     args = parser.parse_args()
 

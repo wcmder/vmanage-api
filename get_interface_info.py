@@ -28,7 +28,7 @@ from typing import Dict, Any, List, Tuple, Optional, Set
 from urllib.parse import quote_plus
 
 from sdwan_api import authenticate, api_get_with_backoff, prompt_for_system_ip_filter
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 
 
 
@@ -976,7 +976,7 @@ def main() -> None:
             "vManage interface matcher with per-host TXT, combined CSV, or formatted Excel output"
         )
     )
-    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     output_group = parser.add_mutually_exclusive_group()
     output_group.add_argument(
         "-c", "--csv",

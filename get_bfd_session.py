@@ -3,7 +3,7 @@ import json
 import os
 from datetime import datetime
 
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 from sdwan_api import authenticate, get_bfd_sessions, run_loop
 
 
@@ -179,7 +179,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch BFD sessions from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("-m", "--count-peers", action="store_true", help="Show count of each dst-ip (peer)")
     parser.add_argument(
         "-r",

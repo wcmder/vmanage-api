@@ -13,7 +13,7 @@ import keyring
 import requests
 import urllib3
 
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 
 
 SECONDS_PER_DAY = 86_400
@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Request a JWT access token from Cisco SD-WAN Manager"
     )
-    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     duration_group = parser.add_mutually_exclusive_group()
     duration_group.add_argument(
         "-d",

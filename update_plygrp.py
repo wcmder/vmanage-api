@@ -4,7 +4,7 @@ import copy
 import json
 
 import sdwan_api
-from conf import PROJECT_CONFIG, plygrps
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG, plygrps
 
 
 DEVICE_ID_KEYS = {"device_id", "device-id", "id"}
@@ -606,7 +606,7 @@ def build_jobs(session, vmanage_host, wanted):
 
 def main():
     parser = argparse.ArgumentParser(description="Update UX 2.0 policy-group policy parcel values")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("--group", help="Only process one policy-group name from conf.py")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true", help="Build and print payloads without PUT/deploy")

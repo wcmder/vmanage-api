@@ -20,7 +20,7 @@ from pathlib import Path
 import paramiko
 import keyring
 
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 
 try:
     from netmiko import ConnectHandler
@@ -192,8 +192,8 @@ def main() -> int:
     parser.add_argument(
         "-p",
         "--project",
-        default="tron",
-        help="Project name (default: tron)",
+        default=DEFAULT_PROJECT,
+        help="Project name (default: %(default)s)",
     )
 
     parser.add_argument(

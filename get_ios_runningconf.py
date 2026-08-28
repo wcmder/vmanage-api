@@ -2,12 +2,12 @@
 import os
 from datetime import datetime
 from sdwan_api import authenticate,  get_ios_conf
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch Device runinng config from vManage")
-    parser.add_argument("-p", "--project", default="tron", help="Project name (e.g., btn or tron; default: tron)")
+    parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     args = parser.parse_args()
 
     project = args.project.strip().lower()

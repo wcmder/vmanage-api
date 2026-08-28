@@ -2,7 +2,7 @@ import os
 import shutil
 from datetime import datetime
 from sdwan_api import authenticate, get_rendered_conf
-from conf import PROJECT_CONFIG
+from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 
 
@@ -11,8 +11,8 @@ def main():
     parser.add_argument(
         "-p",
         "--project",
-        default="tron",
-        help="Project name (e.g., btn or tron; default: tron)",
+        default=DEFAULT_PROJECT,
+        help="Project name (default: %(default)s)",
     )
     parser.add_argument(
         "-a",
