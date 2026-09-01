@@ -147,6 +147,37 @@ The internet-connected staging computer should use the same operating system, CP
    py -c 'import keyring, getpass; keyring.set_password("service_name", "user_name", getpass.getpass("Password: "))'
    python3 -c 'import keyring; svc='svc_name'; user="xxx"; pwd="xxx"; keyring.set_password(svc, 'username', user); keyring.set_password(svc, 'password', pwd)''
 
+## PAT authentication
+
+Cisco SD-WAN Manager API tokens generated under Admin > My Profile > API Token can be used without keeping the Manager username or password in `conf.py`. The PAT is stored only in the operating-system keyring.
+
+Store a PAT on macOS, entering it at the hidden prompt:
+
+```bash
+python3 -c 'import keyring, getpass; keyring.set_password("devnet", "pat", getpass.getpass("PAT: "))'
+```
+
+Store a PAT on Windows PowerShell:
+
+```powershell
+py -c 'import keyring, getpass; keyring.set_password("devnet", "pat", getpass.getpass("PAT: "))'
+```
+
+Enable PAT authentication for the project in `conf.py`:
+
+```python
+"tron": {
+    "vmanage_host": "https://manager.example.com",
+    "auth_type": "pat",
+    "keyring_service": "devnet",
+    "pat_keyring_id": "pat",
+},
+```
+
+`pat_keyring_id` is only a fixed keyring lookup label, not the Manager username. It defaults to `pat` when omitted. The PAT must be a three-part JWT containing `csrf`; the client installs both the `Authorization: Bearer` and `X-XSRF-TOKEN` headers. On HTTP 401, it reloads the PAT from keyring and retries once. Replace the keyring value if the token is expired, deleted, or regenerated in Manager.
+
+Do not place a PAT in `conf.py`, command-line arguments, or an output file. `get_db_backup.py` does not support PAT authentication; it continues to require `keyring_id` and its SSH/SFTP password in keyring.
+
 
 #--- diff_output ---
 flags for all

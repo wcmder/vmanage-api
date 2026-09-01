@@ -1,5 +1,7 @@
 import requests
 import urllib3
+import base64
+import binascii
 import getpass
 import keyring
 import time
@@ -42,11 +44,17 @@ def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeou
             reauthenticate = getattr(session, "_sdwan_reauthenticate", None)
             if callable(reauthenticate):
                 reauth_attempted = True
-                print(f"[WARN] 401 Unauthorized for {url}; reauthenticating with project credentials.")
+                print(f"[WARN] 401 Unauthorized for {url}; refreshing authentication.")
                 if reauthenticate():
                     print("[INFO] Reauthentication succeeded; retrying the API request.")
                     continue
                 print("[ERROR] Reauthentication failed; the API request will not be retried.")
+        elif resp.status_code == 401 and reauth_attempted:
+            auth_type = getattr(session, "_sdwan_auth_type", "project")
+            print(
+                f"[ERROR] API request is still unauthorized after refreshing "
+                f"{auth_type} authentication. Replace or verify the credential."
+            )
 
         # If we get redirected or HTML, it's often "not authenticated" in 20.18
         # (You can choose to treat it as a hard failure here or let callers decide.)
@@ -91,6 +99,58 @@ class AuthResult:
     should_fallback: bool
     reason: str
     status_code: Optional[int] = None
+
+
+def _decode_jwt_payload(token: str) -> Dict[str, Any]:
+    """Decode JWT claims without treating the result as signature validation."""
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1]:
+        raise ValueError("PAT is not a three-part JWT")
+
+    payload = parts[1]
+    payload += "=" * (-len(payload) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode(payload.encode("ascii"))
+        claims = json.loads(decoded.decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise ValueError("PAT contains an invalid JWT payload") from exc
+
+    if not isinstance(claims, dict):
+        raise ValueError("PAT JWT payload is not a JSON object")
+    return claims
+
+
+def _apply_pat_auth(
+    session: requests.Session,
+    project_config: Dict[str, Any],
+) -> None:
+    """Load a Manager-generated PAT from keyring and apply its JWT headers."""
+    service = project_config["keyring_service"]
+    keyring_id = project_config.get("pat_keyring_id", "pat")
+    token = keyring.get_password(service, keyring_id)
+    if not token:
+        raise ValueError(
+            f"No PAT found in keyring for service '{service}' and key '{keyring_id}'"
+        )
+
+    token = token.strip()
+    claims = _decode_jwt_payload(token)
+    expires_at = claims.get("exp")
+    if expires_at is not None:
+        try:
+            expired = float(expires_at) <= time.time()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("PAT JWT has an invalid 'exp' claim") from exc
+        if expired:
+            raise ValueError("PAT has expired; generate and store a new API token")
+
+    csrf = claims.get("csrf")
+    if not isinstance(csrf, str) or not csrf.strip():
+        raise ValueError("PAT JWT is missing the 'csrf' claim required for API writes")
+
+    session.headers["Authorization"] = f"Bearer {token}"
+    session.headers["X-XSRF-TOKEN"] = csrf.strip()
+    session.cookies.clear()
 
 def _jwt_login(
     s: requests.Session,
@@ -201,83 +261,114 @@ def _session_login_and_xsrf(s: requests.Session, base: str, username: str, passw
 
 def authenticate(project_config):
     base = project_config["vmanage_host"].rstrip("/")
+    auth_type = str(project_config.get("auth_type", "password")).strip().lower()
     keyring_service = project_config["keyring_service"]
-    keyring_id = project_config["keyring_id"]
-    requires_pin = project_config.get("requires_pin", False)
-
-    print(f"\nCredential for {base} ({keyring_id}):\n")
-
-    secret = keyring.get_password(keyring_service, keyring_id)
-    if not secret:
-        raise SystemExit(f"[ERROR] No keyring secret found for service '{keyring_service}' and user '{keyring_id}'")
-
-    pin = getpass.getpass(keyring_id + " Okta pin: ") if requires_pin else ""
-    password = secret + pin
-
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     verify = False
-    jwt_duration = int(project_config.get("jwt_duration", 1800))
-
     s = requests.Session()
     s.headers.update({"User-Agent": "sdwan-api/compat"})
 
-    def reauthenticate() -> bool:
-        fresh_secret = keyring.get_password(keyring_service, keyring_id)
-        if not fresh_secret:
-            print(
-                f"[ERROR] No keyring secret found for service '{keyring_service}' "
-                f"and user '{keyring_id}'."
-            )
-            return False
+    if auth_type == "pat":
+        pat_keyring_id = project_config.get("pat_keyring_id", "pat")
+        print(f"\nPAT credential for {base} (keyring key: {pat_keyring_id}):\n")
+        try:
+            _apply_pat_auth(s, project_config)
+        except (KeyError, ValueError, keyring.errors.KeyringError) as exc:
+            raise SystemExit(f"[ERROR] PAT authentication setup failed: {exc}") from exc
 
-        if requires_pin:
-            print("[INFO] The JWT expired or was rejected; a fresh PIN is required.")
-            fresh_pin = getpass.getpass(keyring_id + " Okta pin: ")
-        else:
-            fresh_pin = ""
-
-        s.headers.pop("Authorization", None)
-        s.headers.pop("X-XSRF-TOKEN", None)
-        s.cookies.clear()
-
-        refreshed = _jwt_login(
-            s,
-            base,
-            keyring_id,
-            fresh_secret + fresh_pin,
-            verify,
-            duration=jwt_duration,
-        )
-        if refreshed.ok:
-            print("[INFO] Reauthenticated via JWT.")
+        def reauthenticate() -> bool:
+            s.headers.pop("Authorization", None)
+            s.headers.pop("X-XSRF-TOKEN", None)
+            try:
+                _apply_pat_auth(s, project_config)
+            except (KeyError, ValueError, keyring.errors.KeyringError) as exc:
+                print(f"[ERROR] Could not reload PAT from keyring: {exc}")
+                return False
+            print("[INFO] Reloaded PAT from keyring.")
             return True
 
-        print(f"[JWT] {refreshed.reason} (status={refreshed.status_code})")
-        if not refreshed.should_fallback:
-            return False
+        s._sdwan_reauthenticate = reauthenticate
+        s._sdwan_auth_type = "pat"
+        print("Authenticated with PAT.")
+    elif auth_type == "password":
+        keyring_id = project_config["keyring_id"]
+        requires_pin = project_config.get("requires_pin", False)
+        jwt_duration = int(project_config.get("jwt_duration", 1800))
 
-        try:
-            _session_login_and_xsrf(
-                s, base, keyring_id, fresh_secret + fresh_pin, verify
+        print(f"\nCredential for {base} ({keyring_id}):\n")
+
+        secret = keyring.get_password(keyring_service, keyring_id)
+        if not secret:
+            raise SystemExit(
+                f"[ERROR] No keyring secret found for service '{keyring_service}' "
+                f"and user '{keyring_id}'"
             )
-        except SystemExit as exc:
-            print(str(exc))
-            return False
-        print("[INFO] Reauthenticated via session (JSESSIONID + XSRF).")
-        return True
 
-    s._sdwan_reauthenticate = reauthenticate
+        pin = getpass.getpass(keyring_id + " Okta pin: ") if requires_pin else ""
+        password = secret + pin
 
-    # Try JWT first (20.18.1+). Docs: JWT supported starting 20.18.1.  
-    res = _jwt_login(s, base, keyring_id, password, verify, duration=jwt_duration)
-    if res.ok:
-        print("Authenticated via JWT.")
+        def reauthenticate() -> bool:
+            fresh_secret = keyring.get_password(keyring_service, keyring_id)
+            if not fresh_secret:
+                print(
+                    f"[ERROR] No keyring secret found for service '{keyring_service}' "
+                    f"and user '{keyring_id}'."
+                )
+                return False
+
+            if requires_pin:
+                print("[INFO] The JWT expired or was rejected; a fresh PIN is required.")
+                fresh_pin = getpass.getpass(keyring_id + " Okta pin: ")
+            else:
+                fresh_pin = ""
+
+            s.headers.pop("Authorization", None)
+            s.headers.pop("X-XSRF-TOKEN", None)
+            s.cookies.clear()
+
+            refreshed = _jwt_login(
+                s,
+                base,
+                keyring_id,
+                fresh_secret + fresh_pin,
+                verify,
+                duration=jwt_duration,
+            )
+            if refreshed.ok:
+                print("[INFO] Reauthenticated via JWT.")
+                return True
+
+            print(f"[JWT] {refreshed.reason} (status={refreshed.status_code})")
+            if not refreshed.should_fallback:
+                return False
+
+            try:
+                _session_login_and_xsrf(
+                    s, base, keyring_id, fresh_secret + fresh_pin, verify
+                )
+            except SystemExit as exc:
+                print(str(exc))
+                return False
+            print("[INFO] Reauthenticated via session (JSESSIONID + XSRF).")
+            return True
+
+        s._sdwan_reauthenticate = reauthenticate
+        s._sdwan_auth_type = "password"
+
+        # Try JWT first (20.18.1+). Docs: JWT supported starting 20.18.1.
+        res = _jwt_login(s, base, keyring_id, password, verify, duration=jwt_duration)
+        if res.ok:
+            print("Authenticated via JWT.")
+        else:
+            print(f"[JWT] {res.reason} (status={res.status_code})")
+            if not res.should_fallback:
+                raise SystemExit("[ERROR] Authentication failed (not attempting fallback to avoid lockout).")
+            _session_login_and_xsrf(s, base, keyring_id, password, verify)
+            print("[XSRF] Authenticated via session (JSESSIONID + XSRF).")
     else:
-        print(f"[JWT] {res.reason} (status={res.status_code})")
-        if not res.should_fallback:
-            raise SystemExit("[ERROR] Authentication failed (not attempting fallback to avoid lockout).")
-        _session_login_and_xsrf(s, base, keyring_id, password, verify)
-        print("[XSRF] Authenticated via session (JSESSIONID + XSRF).")
+        raise SystemExit(
+            f"[ERROR] Unsupported auth_type '{auth_type}'. Valid options: password, pat"
+        )
 
     # Test device list
     try:

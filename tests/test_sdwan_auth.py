@@ -1,0 +1,167 @@
+import base64
+import json
+import sys
+import time
+import types
+import unittest
+from unittest.mock import patch
+
+# Keep these unit tests runnable in a minimal interpreter; production installs use
+# the pinned packages from requirements.txt.
+try:
+    import requests  # noqa: F401
+except ModuleNotFoundError:
+    requests = types.ModuleType("requests")
+    requests.Session = object
+    requests.Response = object
+    requests.exceptions = types.SimpleNamespace(RequestException=Exception)
+    sys.modules["requests"] = requests
+
+try:
+    import urllib3  # noqa: F401
+except ModuleNotFoundError:
+    urllib3 = types.ModuleType("urllib3")
+    urllib3.disable_warnings = lambda *_args, **_kwargs: None
+    urllib3.exceptions = types.SimpleNamespace(InsecureRequestWarning=Warning)
+    sys.modules["urllib3"] = urllib3
+
+try:
+    import keyring  # noqa: F401
+except ModuleNotFoundError:
+    keyring = types.ModuleType("keyring")
+    keyring.get_password = lambda *_args, **_kwargs: None
+    keyring.errors = types.SimpleNamespace(KeyringError=Exception)
+    sys.modules["keyring"] = keyring
+
+import sdwan_api
+
+
+def make_jwt(**claims):
+    def encode(value):
+        raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    return f"{encode({'alg': 'none'})}.{encode(claims)}.signature"
+
+
+class FakeCookies:
+    def __init__(self):
+        self.cleared = False
+
+    def clear(self):
+        self.cleared = True
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None, text=""):
+        self.status_code = status_code
+        self._payload = {} if payload is None else payload
+        self.text = text
+        self.headers = {"Content-Type": "application/json"}
+
+    def json(self):
+        return self._payload
+
+
+class FakeSession:
+    def __init__(self, responses=None):
+        self.headers = {}
+        self.cookies = FakeCookies()
+        self.responses = list(responses or [])
+        self.get_calls = 0
+
+    def get(self, *_args, **_kwargs):
+        self.get_calls += 1
+        return self.responses.pop(0)
+
+
+class PatAuthenticationTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {
+            "vmanage_host": "https://manager.example.com",
+            "auth_type": "pat",
+            "keyring_service": "service",
+            "pat_keyring_id": "pat",
+        }
+
+    def test_apply_pat_sets_bearer_and_csrf_headers(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
+        session = FakeSession()
+
+        with patch("sdwan_api.keyring.get_password", return_value=token):
+            sdwan_api._apply_pat_auth(session, self.config)
+
+        self.assertEqual(session.headers["Authorization"], f"Bearer {token}")
+        self.assertEqual(session.headers["X-XSRF-TOKEN"], "csrf-value")
+        self.assertTrue(session.cookies.cleared)
+
+    def test_apply_pat_rejects_expired_token(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() - 1)
+
+        with patch("sdwan_api.keyring.get_password", return_value=token):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                sdwan_api._apply_pat_auth(FakeSession(), self.config)
+
+    def test_apply_pat_requires_csrf_claim(self):
+        token = make_jwt(exp=time.time() + 3600)
+
+        with patch("sdwan_api.keyring.get_password", return_value=token):
+            with self.assertRaisesRegex(ValueError, "csrf"):
+                sdwan_api._apply_pat_auth(FakeSession(), self.config)
+
+    def test_authenticate_pat_returns_shared_session_and_devices(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
+        session = FakeSession(
+            [FakeResponse(payload={"data": [{"system-ip": "192.0.2.1"}]})]
+        )
+
+        with (
+            patch("sdwan_api.requests.Session", return_value=session),
+            patch("sdwan_api.keyring.get_password", return_value=token),
+        ):
+            result_session, devices = sdwan_api.authenticate(self.config)
+
+        self.assertIs(result_session, session)
+        self.assertEqual(devices, [{"system-ip": "192.0.2.1"}])
+        self.assertEqual(session._sdwan_auth_type, "pat")
+
+    def test_401_reloads_authentication_and_retries_once(self):
+        session = FakeSession([FakeResponse(401), FakeResponse(200)])
+        refresh_count = 0
+
+        def refresh():
+            nonlocal refresh_count
+            refresh_count += 1
+            return True
+
+        session._sdwan_reauthenticate = refresh
+        response = sdwan_api.api_get_with_backoff(session, "https://example.test")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(refresh_count, 1)
+        self.assertEqual(session.get_calls, 2)
+
+    def test_password_authentication_still_uses_jwt_login(self):
+        config = {
+            "vmanage_host": "https://manager.example.com",
+            "auth_type": "password",
+            "keyring_service": "service",
+            "keyring_id": "user",
+            "requires_pin": False,
+        }
+        session = FakeSession([FakeResponse(payload={"data": []})])
+        success = sdwan_api.AuthResult(True, False, "JWT success", 200)
+
+        with (
+            patch("sdwan_api.requests.Session", return_value=session),
+            patch("sdwan_api.keyring.get_password", return_value="password"),
+            patch("sdwan_api._jwt_login", return_value=success) as login,
+        ):
+            sdwan_api.authenticate(config)
+
+        login.assert_called_once()
+        self.assertEqual(session._sdwan_auth_type, "password")
+
+
+if __name__ == "__main__":
+    unittest.main()
