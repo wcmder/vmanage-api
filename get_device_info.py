@@ -4,7 +4,11 @@ import argparse
 from datetime import datetime
 from urllib.parse import quote
 
-from sdwan_api import authenticate, api_get_with_backoff
+from sdwan_api import (
+    authenticate,
+    api_get_with_backoff,
+    prompt_for_system_ip_filter,
+)
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 
 
@@ -73,6 +77,19 @@ def get_device_field(project):
         return None, []
 
     print(f"\n[INFO] Retrieved {len(devices)} devices from vManage\n")
+
+    filtered_system_ips = prompt_for_system_ip_filter(devices)
+    if filtered_system_ips:
+        devices = [
+            device
+            for device in devices
+            if device.get("system-ip", device.get("deviceId"))
+            in filtered_system_ips
+        ]
+        if not devices:
+            print("[ERROR] None of the requested system IPs were found.")
+            return None, []
+        print(f"[INFO] Selected {len(devices)} matching device(s).\n")
 
     # ----------------------------------------------------------
     # 3. Detect selectable fields

@@ -34,6 +34,7 @@ except ModuleNotFoundError:
     sys.modules["keyring"] = keyring
 
 import sdwan_api
+import get_device_info
 
 
 def make_jwt(**claims):
@@ -161,6 +162,34 @@ class PatAuthenticationTests(unittest.TestCase):
 
         login.assert_called_once()
         self.assertEqual(session._sdwan_auth_type, "password")
+
+
+class DeviceInfoFilterTests(unittest.TestCase):
+    def test_device_info_can_filter_by_prompted_system_ip(self):
+        devices = [
+            {
+                "host-name": "edge-1",
+                "system-ip": "192.0.2.1",
+                "device-model": "C8000V",
+                "board-serial": "SERIAL-1",
+            },
+            {
+                "host-name": "edge-2",
+                "system-ip": "192.0.2.2",
+                "device-model": "C8000V",
+                "board-serial": "SERIAL-2",
+            },
+        ]
+
+        with (
+            patch("get_device_info.authenticate", return_value=(FakeSession(), devices)),
+            patch("builtins.input", side_effect=["192.0.2.2", "1"]),
+        ):
+            selected_fields, results = get_device_info.get_device_field("tron")
+
+        self.assertEqual(selected_fields, ["board-serial"])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["system_ip"], "192.0.2.2")
 
 
 if __name__ == "__main__":

@@ -323,6 +323,7 @@ Multiple entries are applied to the same original parcel and sent in one PUT, so
 flags
 1. -p project, default from DEFAULT_PROJECT in conf.py
 note:
+Prompts for comma-separated system IPs; press Enter to include all devices.
 CSV reports are saved under output/reports/.
 
 
