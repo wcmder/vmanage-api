@@ -211,6 +211,8 @@ flags
 1. -p project, default from DEFAULT_PROJECT in conf.py
 2. -c skip system ip prompt, directly pull controllers
 3. --loop, repeat prompts and collection without reauthenticating
+note:
+Router control connections are queried from the real-time endpoint first. If it returns no records, the script checks the synchronized vManage control-connection endpoint and clearly labels the fallback.
 note:  
 grep syntax to find interested public or private ip from remote color -
    grep -E "Public IP: 158\.63\.4\.(34|50).*Remote Color: public" some_control_connects.json

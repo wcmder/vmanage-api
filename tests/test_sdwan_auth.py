@@ -192,5 +192,48 @@ class DeviceInfoFilterTests(unittest.TestCase):
         self.assertEqual(results[0]["system_ip"], "192.0.2.2")
 
 
+class ControlConnectionTests(unittest.TestCase):
+    def test_real_time_results_are_used_without_synced_request(self):
+        realtime = [{"state": "up", "local-color": "biz-internet"}]
+        session = FakeSession()
+
+        with patch(
+            "sdwan_api.api_get_with_backoff",
+            return_value=FakeResponse(payload={"data": realtime}),
+        ) as request:
+            result = sdwan_api.get_ctl_cx(
+                session, "192.0.2.1", "https://manager.example.com/"
+            )
+
+        self.assertEqual(result, realtime)
+        request.assert_called_once_with(
+            session,
+            "https://manager.example.com/dataservice/device/control/connections"
+            "?deviceId=192.0.2.1",
+        )
+
+    def test_empty_real_time_results_fall_back_to_synced_view(self):
+        synced = [{"state": "up", "local-color": "mpls"}]
+        responses = [
+            FakeResponse(payload={"data": []}),
+            FakeResponse(payload={"data": synced}),
+        ]
+
+        with patch(
+            "sdwan_api.api_get_with_backoff", side_effect=responses
+        ) as request:
+            result = sdwan_api.get_ctl_cx(
+                FakeSession(), "192.0.2.1", "https://manager.example.com"
+            )
+
+        self.assertEqual(result, synced)
+        self.assertEqual(request.call_count, 2)
+        self.assertIn("/device/control/connections?", request.call_args_list[0].args[1])
+        self.assertIn(
+            "/device/control/synced/connections?",
+            request.call_args_list[1].args[1],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

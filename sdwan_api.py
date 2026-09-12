@@ -472,22 +472,76 @@ def get_eigrp_routes(session, system_ip, vmanage_host):
 
     return data["data"]
 
-def get_ctl_cx(session, system_ip, vmanage_host):
-    url = f"{vmanage_host}/dataservice/device/control/connections?deviceId={system_ip}"
+def _get_control_connection_data(session, url, system_ip, source):
     resp = api_get_with_backoff(session, url)
 
+    if resp is None:
+        raise Exception(
+            f"Failed to fetch {source} Control Connections for {system_ip}: "
+            "no response"
+        )
     if resp.status_code != 200:
-        raise Exception(f"Failed to fetch Control Connections for {system_ip}: {resp.status_code}\n{resp.text}")
+        raise Exception(
+            f"Failed to fetch {source} Control Connections for {system_ip}: "
+            f"{resp.status_code}\n{resp.text}"
+        )
 
     try:
         data = resp.json()
     except ValueError:
-        raise Exception(f"\nInvalid JSON received from {system_ip}")
+        raise Exception(f"\nInvalid {source} Control Connections JSON received from {system_ip}")
 
-    if "data" not in data:
-        raise Exception(f"\nMissing 'data' field in response from {system_ip}")
+    if not isinstance(data, dict) or "data" not in data:
+        raise Exception(
+            f"\nMissing 'data' field in {source} Control Connections response "
+            f"from {system_ip}"
+        )
+    if not isinstance(data["data"], list):
+        raise Exception(
+            f"\nInvalid 'data' field in {source} Control Connections response "
+            f"from {system_ip}"
+        )
 
     return data["data"]
+
+
+def get_ctl_cx(session, system_ip, vmanage_host):
+    base = vmanage_host.rstrip("/")
+    realtime_url = (
+        f"{base}/dataservice/device/control/connections?deviceId={system_ip}"
+    )
+    realtime_data = _get_control_connection_data(
+        session, realtime_url, system_ip, "real-time"
+    )
+    if realtime_data:
+        return realtime_data
+
+    print(
+        f"[WARN] Real-time Control Connections returned no records for {system_ip}; "
+        "checking the synchronized vManage view."
+    )
+    synced_url = (
+        f"{base}/dataservice/device/control/synced/connections?deviceId={system_ip}"
+    )
+    try:
+        synced_data = _get_control_connection_data(
+            session, synced_url, system_ip, "synchronized"
+        )
+    except Exception as exc:
+        print(f"[WARN] Synchronized Control Connections fallback failed: {exc}")
+        return realtime_data
+
+    if synced_data:
+        print(
+            f"[INFO] Using {len(synced_data)} synchronized Control Connection "
+            f"record(s) for {system_ip}."
+        )
+    else:
+        print(
+            f"[WARN] Synchronized Control Connections also returned no records "
+            f"for {system_ip}."
+        )
+    return synced_data
 
 
 def get_orchestrator_cx(session, system_ip, vmanage_host):
