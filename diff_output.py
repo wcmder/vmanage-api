@@ -3,13 +3,11 @@ import os
 import glob
 import shutil
 import argparse
+from output_paths import output_subfolder
 from datetime import datetime
 import re
 from collections import Counter
 
-output_dir = "output"
-archive_dir = os.path.join(output_dir, "archive")
-os.makedirs(archive_dir, exist_ok=True)
 
 # Case sensitive
 DROP_KEYS = [
@@ -27,7 +25,7 @@ def _build_drop_patterns(keys):
 
 DROP_PATTERNS = _build_drop_patterns(DROP_KEYS)
 
-def list_json_files(prefix):
+def list_json_files(prefix, output_dir="output"):
     return sorted(glob.glob(os.path.join(output_dir, f"{prefix}_*.json")), reverse=True)
 
 
@@ -54,7 +52,7 @@ def normalize_route(route, skip_site_id=False, skip_hostname=False, skip_invalid
         route = re.sub(r",\s*,", ", ", route)
     return route.strip()
 
-def prompt_user_file_selection():
+def prompt_user_file_selection(output_dir="output"):
     pre_json_files = sorted(
         glob.glob(os.path.join(output_dir, "pre_*.json")),
         key=lambda f: (os.path.basename(f).lower(), -os.path.getmtime(f)),
@@ -67,7 +65,7 @@ def prompt_user_file_selection():
     )
 
     if not pre_json_files or not post_json_files:
-        print("Need both pre_*.json and post_*.json files in output/ for comparison.")
+        print(f"Need both pre_*.json and post_*.json files in {output_dir}/ for comparison.")
         exit(1)
 
     print("\nAvailable PRE JSON files:")
@@ -129,16 +127,24 @@ def main():
     parser.add_argument("-sn", "--skip-hostname", action="store_true", help="Ignore hostname in parentheses in route comparison")
     parser.add_argument("-si", "--skip-invalid", action="store_true", help="Skip routes with 'Inv' in the Status field")
     parser.add_argument("-S", "--no-skip", action="store_true", help="Do not apply DROP_KEYS during diff normalization")
+    parser.add_argument(
+        "--out",
+        metavar="FOLDER",
+        type=output_subfolder,
+        help="Read snapshots and save diffs under output/FOLDER (default: output/)",
+    )
     args = parser.parse_args()
+    output_dir = args.out if args.out is not None else "output"
+    archive_dir = os.path.join(output_dir, "archive")
 
-    pre_files = list_json_files("pre")
-    post_files = list_json_files("post")
+    pre_files = list_json_files("pre", output_dir)
+    post_files = list_json_files("post", output_dir)
 
     if not pre_files or not post_files:
-        print("Could not find both pre_*.json and post_*.json in output/")
+        print(f"Could not find both pre_*.json and post_*.json in {output_dir}/")
         exit(1)
 
-    pre_file, post_file = prompt_user_file_selection()
+    pre_file, post_file = prompt_user_file_selection(output_dir)
 
     diff_name = "unknown"
     for key in ["omp_routes", "bfd_sessions", "bgp_routes", "control_connections"]:
@@ -284,6 +290,9 @@ def main():
         if os.path.exists(diff_file):
             os.remove(diff_file)
         print("\nNo differences found. Nothing was saved.\n")
+
+    if args.archive_pre or args.archive_post:
+        os.makedirs(archive_dir, exist_ok=True)
 
     if args.archive_pre:
         shutil.move(pre_file, os.path.join(archive_dir, os.path.basename(pre_file)))

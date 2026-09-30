@@ -6,6 +6,7 @@ from datetime import datetime
 from sdwan_api import authenticate, api_get_with_backoff
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
+from output_paths import add_output_argument
 
 
 def main(interface):
@@ -16,6 +17,7 @@ def main(interface):
         default=DEFAULT_PROJECT,
         help="Project name (default: %(default)s)",
     )
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.strip().lower()
@@ -78,7 +80,7 @@ def main(interface):
         # Small pause to avoid hammering vManage and hitting HTTP 429
         time.sleep(0.1)
 
-    output_dir = "output"
+    output_dir = args.out
     os.makedirs(output_dir, exist_ok=True)
     now = datetime.now().strftime("%Y%m%d_%H%M")
     fname = interface.replace("/", "")

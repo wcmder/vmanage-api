@@ -4,6 +4,7 @@ from datetime import datetime
 from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx, run_loop
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
+from output_paths import add_output_argument
 
 BLUE = "\033[34m"
 GREEN = "\033[32m"
@@ -43,7 +44,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
         filtered_sys_ips = set(ip.strip() for ip in filter_input.split(",")) if filter_input else None
 
     # Create output folder and timestamped filename
-    output_dir = "output"
+    output_dir = args.out
     os.makedirs(output_dir, exist_ok=True)
     now_time = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.controllers:
@@ -164,6 +165,7 @@ def main():
     parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
     parser.add_argument("-c", "--controllers", action="store_true", help="Only get the controllers state")
     parser.add_argument("--loop", action="store_true", help="Repeat prompts and collection without reauthenticating")
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.strip().lower()

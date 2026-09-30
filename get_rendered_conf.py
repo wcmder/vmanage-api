@@ -4,6 +4,7 @@ from datetime import datetime
 from sdwan_api import authenticate, get_rendered_conf
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
+from output_paths import add_output_argument
 
 
 def main():
@@ -18,8 +19,9 @@ def main():
         "-a",
         "--archive",
         action="store_true",
-        help="If set, move existing files in output/runningconf to output/runningconf_archive before saving new ones",
+        help="Move existing runningconf files to runningconf_archive within the selected output folder",
     )
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.strip().lower()
@@ -37,7 +39,7 @@ def main():
     filtered_sys_ips = set(ip.strip() for ip in filter_input.split(",")) if filter_input else None
 
     # Output root + subfolders
-    output_root = "output"
+    output_root = args.out
     os.makedirs(output_root, exist_ok=True)
     runningconf_dir = os.path.join(output_root, "runningconf")
     os.makedirs(runningconf_dir, exist_ok=True)

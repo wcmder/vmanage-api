@@ -17,6 +17,7 @@ Features:
 """
 
 import argparse
+from output_paths import add_output_argument
 import csv
 import ipaddress
 import json
@@ -721,6 +722,7 @@ def find_matching_interfaces(
     ip: bool = False,
     security_data: bool = False,
     port_status: bool = False,
+    out: Path = Path("output") / "reports",
 ) -> None:
     if project not in PROJECT_CONFIG:
         print(f"[ERROR] Unknown project '{project}'.")
@@ -889,7 +891,7 @@ def find_matching_interfaces(
                     "iface": iface,
                 })
 
-    output_dir = Path("output") / "reports"
+    output_dir = out
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
     if error_lines:
         error_path = save_error_log(error_lines, output_dir, timestamp)
@@ -1009,6 +1011,7 @@ def main() -> None:
         help="Include interface status, negotiation, duplex, and speed columns"
     )
     
+    add_output_argument(parser, default_folder="reports")
     args = parser.parse_args()
 
     find_matching_interfaces(
@@ -1019,6 +1022,7 @@ def main() -> None:
         ip=args.ip,
         security_data=args.security_data,
         port_status=args.port_status,
+        out=args.out,
     )
 
 

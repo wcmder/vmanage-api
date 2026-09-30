@@ -5,6 +5,7 @@ from datetime import datetime
 from sdwan_api import authenticate, get_omp_routes
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
+from output_paths import add_output_argument
 
 BLUE = "\033[34m"
 RESET = "\033[0m"
@@ -12,6 +13,7 @@ RESET = "\033[0m"
 def main():
     parser = argparse.ArgumentParser(description="Fetch OMP routes from vManage")
     parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.strip().lower()
@@ -38,7 +40,7 @@ def main():
     filtered_sys_ips = set(ip.strip() for ip in filter_input.split(",")) if filter_input else None
 
     # Create output folder and timestamped filename
-    output_dir = "output"
+    output_dir = args.out
     os.makedirs(output_dir, exist_ok=True)
     now = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = os.path.join(output_dir, f"{prefix}_omp_routes_{now}.json")

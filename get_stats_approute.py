@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from output_paths import output_subfolder
 import csv
 import json
 import os
@@ -346,8 +347,7 @@ def safe_filename_part(value):
     ).strip("_") or "unknown"
 
 
-def save_csv(rows, fieldnames, system_ips, hostname_by_system_ip):
-    output_dir = "output"
+def save_csv(rows, fieldnames, system_ips, hostname_by_system_ip, output_dir="output"):
     os.makedirs(output_dir, exist_ok=True)
 
     rows_by_system_ip = {}
@@ -389,8 +389,11 @@ def main():
     )
     parser.add_argument(
         "--out",
-        action="store_true",
-        help="Save CSV per local hostname to output/hostname_approute_stat.csv",
+        nargs="?",
+        const=output_subfolder("."),
+        type=output_subfolder,
+        metavar="FOLDER",
+        help="Save CSV per local hostname under output/FOLDER (bare --out uses output/)",
     )
     args = parser.parse_args()
 
@@ -476,7 +479,7 @@ def main():
                 "class",
             ]
         if args.out:
-            save_csv(output_rows, fieldnames, system_ips, hostname_by_system_ip)
+            save_csv(output_rows, fieldnames, system_ips, hostname_by_system_ip, output_dir=args.out)
     except Exception as e:
         print(f"[ERROR] {e}")
 

@@ -1,4 +1,5 @@
 import argparse
+from output_paths import add_output_argument
 import json
 import os
 from datetime import datetime
@@ -56,7 +57,7 @@ def run_once(args, session, devices, config, originator_to_hostname):
     if args.restricted and not filtered_sys_ips:
         print("[WARN] Restricted output requires specific system IPs. Ignoring -r.")
 
-    output_dir = "output"
+    output_dir = args.out
     os.makedirs(output_dir, exist_ok=True)
     now_time = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.count_peers:
@@ -188,6 +189,7 @@ def main():
         help="When system IPs are provided, only output BFD peers in that same list",
     )
     parser.add_argument("--loop", action="store_true", help="Repeat prompts and collection without reauthenticating")
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.strip().lower()

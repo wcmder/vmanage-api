@@ -446,3 +446,33 @@ example:
 flags
 1. -p project, default from DEFAULT_PROJECT in conf.py
 2. -dubug, enable payload print out
+
+### Custom output folders
+
+Use `--out folder-name` with `get_bfd_session.py`, `get_bgp_routes.py`,
+`get_omp_routes.py`, `get_ctl_cx.py`, `get_device_info.py`,
+`get_device_runningconf.py`, `get_interface_info.py`, `get_interface_ip.py`,
+`get_eigrp_routes.py`, `get_ios_runningconf.py`, `get_ipsec_pwk.py`, `get_wanif.py`,
+`get_rendered_conf.py`, or `get_stats_approute.py`
+to save results and error logs beneath `output/folder-name`:
+
+```bash
+python get_bfd_session.py -p dos --out pre-change
+python get_interface_info.py -p dos -c --out pre-change
+```
+
+The folder is created automatically. Without `--out`, existing defaults remain:
+`output/` for most scripts and `output/reports/` for device and interface info.
+`get_device_runningconf.py` and `get_rendered_conf.py` retain their
+`runningconf/` and `runningconf_archive/`
+subfolders inside the selected output folder. Folder paths must be relative
+and cannot contain `..`.
+
+For `get_stats_approute.py`, omit `--out` for console-only output, use bare
+`--out` to export CSVs into `output/`, or use `--out folder-name` to export
+CSVs into `output/folder-name/`.
+
+Use `python diff_output.py --out folder-name` to compare PRE/POST JSON snapshots
+inside `output/folder-name/`. Diff reports are saved in the same folder, and
+`--archive-pre` / `--archive-post` move selected snapshots into its `archive/`
+subfolder. Without `--out`, `diff_output.py` continues to use `output/`.

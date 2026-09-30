@@ -1,6 +1,7 @@
 import os
 import csv
 import argparse
+from output_paths import add_output_argument
 from datetime import datetime
 
 from sdwan_api import authenticate, api_get_with_backoff, prompt_for_system_ip_filter
@@ -119,8 +120,7 @@ def print_sample(records):
         print(f"... showing first 20 of {len(records)} records")
 
 
-def save_csv(records):
-    output_dir = "output"
+def save_csv(records, output_dir="output"):
     os.makedirs(output_dir, exist_ok=True)
 
     now = datetime.now().strftime("%Y%m%d_%H%M")
@@ -144,6 +144,7 @@ def main():
         default=DEFAULT_PROJECT,
         help="Project name (default: %(default)s)"
     )
+    add_output_argument(parser)
     args = parser.parse_args()
 
     project = args.project.lower().strip()
@@ -207,7 +208,7 @@ def main():
 
     print_sample(wanif_data)
     print()
-    save_csv(wanif_data)
+    save_csv(wanif_data, output_dir=args.out)
 
     if errors:
         print(f"[WARN] Encountered {len(errors)} fetch error(s).")

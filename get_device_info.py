@@ -1,6 +1,7 @@
 import os
 import csv
 import argparse
+from output_paths import add_output_argument
 from datetime import datetime
 from urllib.parse import quote
 
@@ -248,6 +249,7 @@ def main():
         default=DEFAULT_PROJECT,
         help="Project name (default: %(default)s)"
     )
+    add_output_argument(parser, default_folder="reports")
     args = parser.parse_args()
 
     project = args.project.lower().strip()
@@ -295,7 +297,7 @@ def main():
     # ----------------------------------------------------------
     # SAVE CSV
     # ----------------------------------------------------------
-    output_dir = os.path.join("output", "reports")
+    output_dir = args.out
     os.makedirs(output_dir, exist_ok=True)
 
     now = datetime.now().strftime("%Y%m%d_%H%M")
