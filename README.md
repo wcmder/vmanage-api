@@ -476,3 +476,20 @@ Use `python diff_output.py --out folder-name` to compare PRE/POST JSON snapshots
 inside `output/folder-name/`. Diff reports are saved in the same folder, and
 `--archive-pre` / `--archive-post` move selected snapshots into its `archive/`
 subfolder. Without `--out`, `diff_output.py` continues to use `output/`.
+
+### Extract fields from saved configurations
+
+Run `python extract_config_fields.py` after collecting running configurations.
+It reads files directly in `output/runningconf/` and writes
+`output/reports/config_fields_<timestamp>.csv`. Each transport tunnel interface
+gets a row with `hostname`, `interface`, `tunnel_group`, and `source_file`.
+Interfaces without a configured group have a blank group cell. Multiple snapshots
+are retained as separate rows, identified by source filename. Files without tunnel
+interfaces are reported and skipped. Both IOS XE `sdwan` and vEdge `vpn 0`
+configuration blocks are supported. Edit `CSV_FIELDS` to select exported record keys;
+extract additional values in the parser when adding new fields.
+
+```bash
+python extract_config_fields.py
+python extract_config_fields.py --input output/pre-change/runningconf --out pre-change
+```
