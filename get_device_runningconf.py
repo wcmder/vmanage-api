@@ -96,7 +96,7 @@ def main():
             errors.append(error_message)
             continue
 
-        print(f"\n[INFO] Getting running config for {hostname} ({system_ip}, {deviceId})")
+        print(f"\n[INFO] Getting running config for {hostname} ({system_ip})")
 
         try:
             # Use your backoff-aware helper inside get_device_config
