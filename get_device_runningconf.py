@@ -74,6 +74,13 @@ def main():
             originator_to_hostname[sys_ip] = hostname
 
     errors = []
+    total_devices = sum(
+        1 for device in devices
+        if device.get("personality", "").lower() not in ["vmanage", "vbond", "vsmart"]
+        and (not filtered_sys_ips or device.get("system-ip") in filtered_sys_ips)
+        and device.get("deviceId")
+    )
+    device_index = 0
 
     for device in devices:
         # Skip control-plane devices based on personality
@@ -96,7 +103,9 @@ def main():
             errors.append(error_message)
             continue
 
-        print(f"\n[INFO] Getting running config for {hostname} ({system_ip})")
+        device_index += 1
+        print(f"\n[INFOR] {device_index} out of {total_devices} devices")
+        print(f"[INFO] Getting running config for {hostname} ({system_ip})")
 
         try:
             # Use your backoff-aware helper inside get_device_config

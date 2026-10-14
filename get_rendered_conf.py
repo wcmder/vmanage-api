@@ -74,6 +74,13 @@ def main():
             originator_to_hostname[sys_ip] = hostname
 
     errors = []
+    total_devices = sum(
+        1 for device in devices
+        if device.get("personality", "").lower() not in ["vmanage", "vbond", "vsmart"]
+        and (not filtered_sys_ips or device.get("system-ip") in filtered_sys_ips)
+        and device.get("uuid")
+    )
+    device_index = 0
 
     for device in devices:
         # Skip control-plane devices based on personality
@@ -96,7 +103,9 @@ def main():
             errors.append(error_message)
             continue
 
-        print(f"\n[INFO] Getting rendered config for {hostname} ({system_ip}, {uuid})")
+        device_index += 1
+        print(f"\n[INFOR] {device_index} out of {total_devices} devices")
+        print(f"[INFO] Getting rendered config for {hostname} ({system_ip}, {uuid})")
 
         try:
             showrun = get_rendered_conf(session, uuid, config["vmanage_host"])
