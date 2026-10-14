@@ -71,7 +71,7 @@ def main():
             continue
 
         device_index += 1
-        print(f"\n[INFOR] {device_index} out of {total_devices} devices")
+        print(f"\n[INFOR] {device_index} out of {total_devices} devices ({total_devices - device_index} more)")
         print(f"[INFO] Getting show run for {hostname} ({system_ip}, {uuid})")
 
         try:
