@@ -49,3 +49,6 @@ env/
 output/
 *.pyc
 
+
+# Short-lived API credentials (never commit)
+.auth_cache/

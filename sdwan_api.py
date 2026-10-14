@@ -1,4 +1,5 @@
 import requests
+from auth_cache import AuthCache
 import urllib3
 import base64
 import binascii
@@ -295,19 +296,14 @@ def authenticate(project_config):
         requires_pin = project_config.get("requires_pin", False)
         jwt_duration = int(project_config.get("jwt_duration", 1800))
 
-        print(f"\nCredential for {base} ({keyring_id}):\n")
-
-        secret = keyring.get_password(keyring_service, keyring_id)
-        if not secret:
-            raise SystemExit(
-                f"[ERROR] No keyring secret found for service '{keyring_service}' "
-                f"and user '{keyring_id}'"
-            )
-
-        pin = getpass.getpass(keyring_id + " Okta pin: ") if requires_pin else ""
-        password = secret + pin
+        cache = AuthCache(project_config)
 
         def reauthenticate() -> bool:
+            cache.invalidate()
+            s.headers.pop("Authorization", None)
+            s.headers.pop("X-XSRF-TOKEN", None)
+            s.cookies.clear()
+            print(f"\nCredential for {base} ({keyring_id}):\n")
             fresh_secret = keyring.get_password(keyring_service, keyring_id)
             if not fresh_secret:
                 print(
@@ -315,56 +311,42 @@ def authenticate(project_config):
                     f"and user '{keyring_id}'."
                 )
                 return False
-
-            if requires_pin:
-                print("[INFO] The JWT expired or was rejected; a fresh PIN is required.")
-                fresh_pin = getpass.getpass(keyring_id + " Okta pin: ")
-            else:
-                fresh_pin = ""
-
-            s.headers.pop("Authorization", None)
-            s.headers.pop("X-XSRF-TOKEN", None)
-            s.cookies.clear()
-
+            fresh_pin = getpass.getpass(keyring_id + " Okta pin: ") if requires_pin else ""
+            login_started = time.time()
             refreshed = _jwt_login(
-                s,
-                base,
-                keyring_id,
-                fresh_secret + fresh_pin,
-                verify,
+                s, base, keyring_id, fresh_secret + fresh_pin, verify,
                 duration=jwt_duration,
             )
             if refreshed.ok:
-                print("[INFO] Reauthenticated via JWT.")
-                return True
-
-            print(f"[JWT] {refreshed.reason} (status={refreshed.status_code})")
-            if not refreshed.should_fallback:
-                return False
-
-            try:
-                _session_login_and_xsrf(
-                    s, base, keyring_id, fresh_secret + fresh_pin, verify
-                )
-            except SystemExit as exc:
-                print(str(exc))
-                return False
-            print("[INFO] Reauthenticated via session (JSESSIONID + XSRF).")
+                print("Authenticated via JWT.")
+            else:
+                print(f"[JWT] {refreshed.reason} (status={refreshed.status_code})")
+                if not refreshed.should_fallback:
+                    return False
+                try:
+                    _session_login_and_xsrf(
+                        s, base, keyring_id, fresh_secret + fresh_pin, verify
+                    )
+                except SystemExit as exc:
+                    print(str(exc))
+                    return False
+                print("[XSRF] Authenticated via session (JSESSIONID + XSRF).")
+            cache.save(s, login_started)
             return True
 
         s._sdwan_reauthenticate = reauthenticate
         s._sdwan_auth_type = "password"
-
-        # Try JWT first (20.18.1+). Docs: JWT supported starting 20.18.1.
-        res = _jwt_login(s, base, keyring_id, password, verify, duration=jwt_duration)
-        if res.ok:
-            print("Authenticated via JWT.")
-        else:
-            print(f"[JWT] {res.reason} (status={res.status_code})")
-            if not res.should_fallback:
-                raise SystemExit("[ERROR] Authentication failed (not attempting fallback to avoid lockout).")
-            _session_login_and_xsrf(s, base, keyring_id, password, verify)
-            print("[XSRF] Authenticated via session (JSESSIONID + XSRF).")
+        reused_cache = cache.restore(s)
+        if reused_cache:
+            age_minutes, age_seconds = divmod(cache.age_seconds, 60)
+            remaining_minutes, remaining_seconds = divmod(cache.remaining_seconds, 60)
+            print(
+                f"[INFO] Trying cached authentication "
+                f"(age: {age_minutes}m {age_seconds:02d}s; "
+                f"reuse remaining: {remaining_minutes}m {remaining_seconds:02d}s)."
+            )
+        elif not reauthenticate():
+            raise SystemExit("[ERROR] Authentication failed (not attempting further logins).")
     else:
         raise SystemExit(
             f"[ERROR] Unsupported auth_type '{auth_type}'. Valid options: password, pat"
@@ -375,6 +357,24 @@ def authenticate(project_config):
         r = s.get(f"{base}/dataservice/device", verify=verify, timeout=30, allow_redirects=False)
     except requests.RequestException as e:
         raise SystemExit(f"[ERROR] /dataservice/device request failed: {e}")
+    # Validate cached credentials before prompting for a new PIN. Network/server
+    # failures do not trigger another login; only explicit auth failures do.
+    if auth_type == "password" and reused_cache and (
+        r.status_code in (401, 403, 301, 302, 303, 307, 308)
+        or (r.status_code == 200 and _is_html(r))
+    ):
+        print("[INFO] Cached authentication was rejected; signing in again.")
+        if not reauthenticate():
+            raise SystemExit("[ERROR] Authentication failed (not attempting further logins).")
+        try:
+            r = s.get(f"{base}/dataservice/device", verify=verify, timeout=30, allow_redirects=False)
+        except requests.RequestException as e:
+            raise SystemExit(f"[ERROR] /dataservice/device request failed: {e}")
+    if auth_type == "password" and (
+        r.status_code in (401, 403, 301, 302, 303, 307, 308)
+        or (r.status_code == 200 and _is_html(r))
+    ):
+        cache.invalidate()
     if r.status_code != 200 or _is_html(r):
         loc = r.headers.get("Location", "")
         snippet = (r.text or "")[:250].replace("\n", " ")

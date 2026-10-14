@@ -493,3 +493,24 @@ extract additional values in the parser when adding new fields.
 python extract_config_fields.py
 python extract_config_fields.py --input output/pre-change/runningconf --out pre-change
 ```
+
+### Reuse authentication across scripts
+
+Scripts that call `authenticate(project_config)` automatically reuse password-based
+JWT or session-cookie authentication for up to **25 minutes from login**. The first
+run prompts for the Okta PIN when required; subsequent runs validate the cached
+session using `/dataservice/device` without prompting. Expired or rejected cached
+credentials trigger a fresh login. Reuse does not extend the cache's original age.
+JWT expiry, a shorter requested `jwt_duration`, and cookie expiry can shorten the
+reuse window by preserving a five-minute expiry margin. PAT projects continue to
+load their PAT from keyring as before.
+
+Credentials are stored in `.auth_cache/` beside the scripts, separated by Manager,
+keyring service, account, and PIN mode. The JSON files contain only authentication
+headers, cookies, and timestamps—not passwords or PINs. Files are Git-ignored and
+created with owner-only permissions on systems supporting POSIX permissions.
+This is a local credential cache; do not share its files. JSON is used instead of
+`.env` to retain cookie domains, paths, and expiry information.
+
+Delete `.auth_cache/` to force a new login on the next run, or add
+`"auth_cache": False` to a project's configuration to disable reuse for it.
