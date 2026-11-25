@@ -204,6 +204,18 @@ flags
 2. -m count the occurrence of same BFD IP
 3. -r restricted, only output the bfd peers with all the system-ip during input if such
 4. --loop, repeat prompts and collection without reauthenticating
+5. --sys-ip FILE.csv, use all nonblank IPs in the system_ip column instead of the system-IP prompt; duplicate IPs are removed
+6. --only-peer-cidr CIDR, keep a router only when it has UP BFD peers and all UP peer destination IPs (dst-ip) are within this IPv4/IPv6 network; down peers outside the CIDR are allowed
+7. --only-peer-sid SITE_ID_LIST, keep a router only when it has UP BFD peers and all UP peer remote site-id values are in this comma-separated list (for example, 100,200,300); down peers outside the list are allowed
+
+The result prefix defaults to info when Enter is pressed. With --sys-ip, -r also restricts BFD peers to the CSV selection. Missing columns, invalid IPs, and empty selections are rejected before authentication. In --loop mode, the CSV selection is reused.
+The --only-peer-cidr check uses only BFD sessions whose state is up, before applying -r or -m output filtering. Any outside, missing, invalid, or unspecified UP peer destination IP excludes the router; routers with no UP sessions are also excluded. Down sessions do not affect eligibility and remain in the output subject to the existing output filters. This checks each router independently, not other routers sharing its site ID. CIDRs require a prefix length; host bits are normalized.
+The --only-peer-sid check also runs before -r or -m output filtering and checks the remote peer's site-id, not the local router's site ID. Missing or invalid UP peer site IDs exclude the router. If both --only-peer-cidr and --only-peer-sid are supplied, both conditions must pass. Down sessions remain in the output subject to the existing output filters.
+
+Example:
+   python get_bfd_session.py -p dos --sys-ip output/reports/interfaces.csv -r
+   python get_bfd_session.py -p dos --sys-ip output/reports/interfaces.csv --only-peer-cidr 10.20.0.0/16
+   python get_bfd_session.py -p dos --only-peer-sid 100,200,300
 
 
 #--- ctl cx ---
@@ -360,6 +372,7 @@ flags
 5. -i, --ip, ignore interfaces whose IP is 0.0.0.0, blank, None, -, or n/a
 6. --security-data, include VPN 0 TLOC fields and the unique set of negotiated inbound IPsec encryption algorithms
 7. --port-status, include if-oper-status, if-admin-status, auto-negotiate, negotiated-duplex-mode, negotiated-port-speed, and speed-mbps columns
+8. --cidr CIDR, only include interfaces whose ip-address falls within the specified IPv4 or IPv6 network (for example, 10.20.0.0/16)
 note:
 -c and -e cannot be used together. Without either option, output is saved as one formatted TXT file per host.
 Interface TXT, CSV, Excel, and error reports are saved under output/reports/.
@@ -368,6 +381,7 @@ Excel output requires openpyxl from requirements.txt.
 The SubnetMask column is enriched from /data/device/state/CEdgeInterface using system IP, VPN ID, and interface name. Controller masks are derived from CIDR-formatted ip-address values when available.
 With --security-data, router VPN 0 interfaces are enriched from /device/omp/tlocs/advertised by matching the interface IP to tloc-private-ip. The report adds Encap, TLOC-Public-IP, Color, and NegotiatedEncrypt. NegotiatedEncrypt is the unique set of active /device/ipsec/inbound algorithms matched by local TLOC color and local destination IP (private or public). Advertised tloc-encrypt-type and tloc-auth-type values are intentionally omitted. These API calls and columns are skipped without the flag, and security collection is always skipped for vManage, vSmart, and Validator/vBond controllers.
 Port status, administrative status, negotiation, duplex, and speed columns are omitted unless --port-status is used. These fields remain available as interactive filters even when their report columns are hidden.
+The --cidr filter combines with the interactive filters: an interface must satisfy all selected filters. Membership is checked against the interface IP, including when the API returns an address with a prefix length. Missing, invalid, and unspecified addresses (0.0.0.0 or ::) are excluded. The CIDR must include a prefix; host bits are normalized (10.20.1.2/16 becomes 10.20.0.0/16). Invalid CIDRs are rejected before connecting to Manager.
 If a GET request returns HTTP 401 during a long scan, the session automatically reauthenticates and retries the request once. PIN-enabled projects prompt for a fresh PIN; other projects reuse their configured keyring credential. Reauthentication activity is printed to the console.
 examples:
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
@@ -375,6 +389,8 @@ examples:
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --security-data
    env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --port-status
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e --cidr 10.20.0.0/16
+   env-csdwanapi/bin/python ./get_interface_info.py -p dos -c --cidr 2001:db8::/32
 
 
 #--- db_backup ---

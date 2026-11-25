@@ -170,6 +170,16 @@ def normalize_duplex_expected(expected: str) -> str:
     return e
 
 
+def parse_cidr(value: str) -> str:
+    """Validate a CIDR and normalize host bits to its network address."""
+    if "/" not in value:
+        raise argparse.ArgumentTypeError("CIDR must include a prefix length, e.g. 10.0.0.0/8")
+    try:
+        return str(ipaddress.ip_network(value, strict=False))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid CIDR: {value}") from exc
+
+
 def interface_matches(iface: Dict[str, Any], user_filters: Dict[str, Any], relax: bool) -> bool:
     """
     This is to filter all interfaces based on uesr input -
@@ -190,6 +200,16 @@ def interface_matches(iface: Dict[str, Any], user_filters: Dict[str, Any], relax
     """
 
     for field, expected in user_filters.items():
+        if field == "cidr":
+            try:
+                address = ipaddress.ip_interface(str(iface.get("ip-address", "")).strip()).ip
+                network = ipaddress.ip_network(expected, strict=False)
+            except ValueError:
+                return False
+            if address.is_unspecified or address not in network:
+                return False
+            continue
+
         actual = _normalize(iface.get(field, ""))
 
         if actual == "":
@@ -723,6 +743,7 @@ def find_matching_interfaces(
     security_data: bool = False,
     port_status: bool = False,
     out: Path = Path("output") / "reports",
+    cidr: Optional[str] = None,
 ) -> None:
     if project not in PROJECT_CONFIG:
         print(f"[ERROR] Unknown project '{project}'.")
@@ -743,6 +764,9 @@ def find_matching_interfaces(
 
     filtered_sys_ips = prompt_for_system_ip_filter(devices)
     user_filters = prompt_for_filters()
+    if cidr:
+        user_filters["cidr"] = parse_cidr(cidr)
+        print(f"[INFO] Filtering interface IP addresses within {user_filters['cidr']}")
     display_fields = (
         DISPLAY_FIELDS
         + (PORT_STATUS_DISPLAY_FIELDS if port_status else [])
@@ -1001,6 +1025,11 @@ def main() -> None:
         help="Exclude interfaces with IP 0.0.0.0"
     )
     parser.add_argument(
+        "--cidr",
+        type=parse_cidr,
+        help="Only include interface IPs within this IPv4/IPv6 CIDR (e.g. 10.20.0.0/16)"
+    )
+    parser.add_argument(
         "--security-data",
         action="store_true",
         help="Include VPN 0 TLOC and unique inbound IPsec encryption data"
@@ -1023,6 +1052,7 @@ def main() -> None:
         security_data=args.security_data,
         port_status=args.port_status,
         out=args.out,
+        cidr=args.cidr,
     )
 
 
