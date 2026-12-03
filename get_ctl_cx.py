@@ -1,7 +1,7 @@
 import os
 import json
 from datetime import datetime
-from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx, run_loop
+from sdwan_api import authenticate, get_ctl_cx, get_orchestrator_cx, run_loop, prompt_prefix
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 from output_paths import add_output_argument
@@ -10,16 +10,6 @@ BLUE = "\033[34m"
 GREEN = "\033[32m"
 RED = "\033[31m"
 RESET = "\033[0m"
-
-
-def prompt_prefix():
-    prefix = input("Enter prefix for the result file (e.g., pre or post): ").strip().lower()
-    if prefix not in ("pre", "post"):
-        print(f"⚠️  You entered '{prefix}', which is not 'pre' or 'post'.")
-        confirm = input("Are you sure you want to continue with this prefix? (press Enter to continue or type a new prefix): ").strip().lower()
-        if confirm:
-            prefix = confirm
-    return prefix
 
 
 def build_originator_hostname_map(devices):
@@ -33,7 +23,7 @@ def build_originator_hostname_map(devices):
 
 
 def run_once(args, session, devices, config, originator_to_hostname):
-    # Ask for output file prefix (e.g., pre or post)
+    # Ask for the shared output file prefix
     prefix = prompt_prefix()
 
     if args.controllers:

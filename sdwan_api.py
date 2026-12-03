@@ -74,6 +74,20 @@ def api_get_with_backoff(session, url, max_retries=5, backoff_factor=1.0, timeou
     return last_resp
 
 
+def prompt_prefix():
+    """Prompt consistently for report prefixes, defaulting to info."""
+    prefix = input("Enter prefix for the result file (pre/post/info) [info]: ").strip().lower() or "info"
+    if prefix not in ("pre", "post", "info"):
+        print(f"⚠️  You entered '{prefix}', which is not 'pre', 'post', or 'info'.")
+        confirm = input(
+            "Are you sure you want to continue with this prefix? "
+            "(press Enter to continue or type a new prefix): "
+        ).strip().lower()
+        if confirm:
+            prefix = confirm
+    return prefix
+
+
 def prompt_repeat(message="\nRepeat? (y/N): "):
     answer = input(message).strip().lower()
     return answer in ("y", "yes")

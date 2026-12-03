@@ -1,7 +1,7 @@
 import os
 import json
 from datetime import datetime
-from sdwan_api import authenticate, get_eigrp_routes
+from sdwan_api import authenticate, get_eigrp_routes, prompt_prefix
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
 import argparse
 from output_paths import add_output_argument
@@ -27,14 +27,8 @@ def main():
 
     session, devices = authenticate(config)
 
-    # Ask for output file origin (e.g., pre or post)
-    origin = input("Enter origin for the result file (e.g., pre or post): ").strip().lower()
-
-    if origin not in ("pre", "post"):
-        print(f"⚠️  You entered '{origin}', which is not 'pre' or 'post'.")
-        confirm = input("Are you sure you want to continue with this origin? (press Enter to continue or type a new origin): ").strip().lower()
-        if confirm:
-            origin = confirm
+    # Ask for the shared output file prefix
+    origin = prompt_prefix()
 
     # Optional: Ask for specific system IPs
     filter_input = input("Enter comma-separated system IPs to include (leave blank for all): ").strip()

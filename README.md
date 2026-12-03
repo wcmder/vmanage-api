@@ -184,6 +184,7 @@ flags for all
 1. -ap archive pre
 2. -ao archive post
 3. -S --no-skip ignore the DROP_KEYS list during diff
+4. --out FOLDER, read PRE/POST JSON snapshots and save diffs under output/FOLDER (default: output/)
 
 flags for omp
 1. -ss skip site-id
@@ -199,6 +200,8 @@ note:
 
 
 #--- bfd_sessions ---
+The BFD sessions, BGP routes, OMP routes, EIGRP routes, and control connection scripts all use sdwan_api.prompt_prefix(). The shared prompt accepts pre/post/info and defaults to info when Enter is pressed. Custom prefixes retain the confirmation prompt.
+
 flags
 1. -p project, default from DEFAULT_PROJECT in conf.py
 2. -m count the occurrence of same BFD IP

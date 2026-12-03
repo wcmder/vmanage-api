@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
-from sdwan_api import authenticate, get_bfd_sessions, run_loop
+from sdwan_api import authenticate, get_bfd_sessions, run_loop, prompt_prefix
 
 
 BLUE = "\033[34m"
@@ -24,19 +24,6 @@ def format_timestamp(value):
         return datetime.fromtimestamp(int(value) / 1000).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         return str(value)
-
-
-def prompt_prefix():
-    prefix = input("Enter prefix for the result file (pre/post/info) [info]: ").strip().lower() or "info"
-    if prefix not in ("pre", "post", "info"):
-        print(f"⚠️  You entered '{prefix}', which is not 'pre', 'post', or 'info'.")
-        confirm = input(
-            "Are you sure you want to continue with this prefix? "
-            "(press Enter to continue or type a new prefix): "
-        ).strip().lower()
-        if confirm:
-            prefix = confirm
-    return prefix
 
 
 def load_system_ips_csv(path):
