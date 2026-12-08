@@ -120,11 +120,18 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
 
                 dev_vars[dev_key] = vmap
 
-        # Build header
-        cols = ["Device ID"] + [HEADER_MAP.get(v, v) for v in ordered_var_names]
-
         col7_var = ordered_var_names[5] if len(ordered_var_names) >= 6 else None
         col8_var = ordered_var_names[6] if len(ordered_var_names) >= 7 else None
+
+        # Sort VPN columns alphabetically, keeping all other columns in place.
+        vpn_names = iter(sorted(v for v in ordered_var_names if v.startswith("vpn_")))
+        ordered_var_names = [
+            next(vpn_names) if v.startswith("vpn_") else v
+            for v in ordered_var_names
+        ]
+
+        # Build headers and rows from the same order to keep values aligned.
+        cols = ["Device ID"] + [HEADER_MAP.get(v, v) for v in ordered_var_names]
 
         good = True
 
