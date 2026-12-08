@@ -5,6 +5,7 @@ import argparse
 import pathlib
 import time
 import datetime
+from collections import Counter
 
 import sdwan_api
 from conf import DEFAULT_PROJECT, PROJECT_CONFIG
@@ -66,6 +67,9 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
       - Do not fetch device associations or values
     """
     outdir.mkdir(parents=True, exist_ok=True)
+    error_file = outdir / "error.txt"
+    # Start a fresh error log for this export run.
+    error_file.write_text("", encoding="utf-8")
     ts = datetime.datetime.now().strftime("%Y%m%d")
 
     # 1) Fetch & sort groups
@@ -133,7 +137,9 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
             try:
                 schema = sdwan_api.get_config_group_device_variables_schema(session, vmanage_host, gid)
             except Exception as exc:
-                print(f"ERROR: {safe_name.ljust(maxlen)} ({gid}): {exc}")
+                with error_file.open("a", encoding="utf-8") as f:
+                    f.write(f"ERROR: {name} ({gid}): {exc}\n")
+                print(f"     : {safe_name.ljust(maxlen)} (failed - see error file)")
                 failed += 1
                 time.sleep(sleep)
                 continue
@@ -184,6 +190,12 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         good = True
 
         out = outdir / f"{safe_name}_{ts}.csv"
+        duplicates = [header for header, count in Counter(cols).items() if count > 1]
+        if duplicates:
+            print(f"ERROR: {out}: duplicate headers: {', '.join(repr(h) for h in duplicates)}")
+            failed += 1
+            continue
+
         with out.open("w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(cols)
