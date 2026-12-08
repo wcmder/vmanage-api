@@ -1,3 +1,26 @@
+# Private project settings
+
+Copy `settings.example.json` to `settings.json` and edit `DEFAULT_PROJECT`,
+`PROJECT_CONFIG`, `confgrps`, and `plygrps` for your environment:
+
+```bash
+cp settings.example.json settings.json
+```
+
+`settings.json` is ignored by Git. Existing scripts import the public `conf.py`
+loader, which reads the private file relative to its own directory. Keep passwords
+and API tokens in the operating-system keyring as before. The JSON format preserves nested group settings and uses Python’s built-in
+JSON reader. Use double-quoted keys, `true`/`false`, and no comments or trailing commas.
+`.env` files are also ignored if needed for other local tooling.
+
+Existing checkouts have been migrated automatically; keep your `settings.json`
+when pulling updates. A new checkout requires the copy step above.
+
+Replacing the tracked configuration does not remove its contents from earlier
+Git commits. Before publishing an existing repository, review and remove private
+configuration from its history, or publish a fresh repository from the sanitized
+working tree. Review other files for private data as well.
+
 #--- new env ---
 1. build a env in the code dir
    python3 -m venv env-* (note: evn-*/ dir is not tracked in git)
@@ -149,7 +172,7 @@ The internet-connected staging computer should use the same operating system, CP
 
 ## PAT authentication
 
-Cisco SD-WAN Manager API tokens generated under Admin > My Profile > API Token can be used without keeping the Manager username or password in `conf.py`. The PAT is stored only in the operating-system keyring.
+Cisco SD-WAN Manager API tokens generated under Admin > My Profile > API Token can be used without keeping the Manager username or password in `settings.json`. The PAT is stored only in the operating-system keyring.
 
 Store a PAT on macOS, entering it at the hidden prompt:
 
@@ -163,20 +186,20 @@ Store a PAT on Windows PowerShell:
 py -c 'import keyring, getpass; keyring.set_password("devnet", "pat", getpass.getpass("PAT: "))'
 ```
 
-Enable PAT authentication for the project in `conf.py`:
+Enable PAT authentication for a project in `PROJECT_CONFIG` in `settings.json` (entry fragment):
 
-```python
-"tron": {
+```json
+"example": {
     "vmanage_host": "https://manager.example.com",
     "auth_type": "pat",
     "keyring_service": "devnet",
-    "pat_keyring_id": "pat",
-},
+    "pat_keyring_id": "pat"
+}
 ```
 
 `pat_keyring_id` is only a fixed keyring lookup label, not the Manager username. It defaults to `pat` when omitted. The PAT must be a three-part JWT containing `csrf`; the client installs both the `Authorization: Bearer` and `X-XSRF-TOKEN` headers. On HTTP 401, it reloads the PAT from keyring and retries once. Replace the keyring value if the token is expired, deleted, or regenerated in Manager.
 
-Do not place a PAT in `conf.py`, command-line arguments, or an output file. `get_db_backup.py` does not support PAT authentication; it continues to require `keyring_id` and its SSH/SFTP password in keyring.
+Do not place a PAT in `settings.json`, command-line arguments, or an output file. `get_db_backup.py` does not support PAT authentication; it continues to require `keyring_id` and its SSH/SFTP password in keyring.
 
 
 #--- diff_output ---
@@ -203,7 +226,7 @@ note:
 The BFD sessions, BGP routes, OMP routes, EIGRP routes, and control connection scripts all use sdwan_api.prompt_prefix(). The shared prompt accepts pre/post/info and defaults to info when Enter is pressed. Custom prefixes retain the confirmation prompt.
 
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -m count the occurrence of same BFD IP
 3. -r restricted, only output the bfd peers with all the system-ip during input if such
 4. --loop, repeat prompts and collection without reauthenticating
@@ -223,7 +246,7 @@ Example:
 
 #--- ctl cx ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -c skip system ip prompt, directly pull controllers
 3. --loop, repeat prompts and collection without reauthenticating
 note:
@@ -235,29 +258,29 @@ grep syntax to find interested public or private ip from remote color -
 
 #--- bgp_routes ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -l local route, exclue omp to bgp redistribtued
 
 
 #--- omp_routes ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 
 
 #--- interface_ip ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 
 
 #--- confgrp_data ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -a archive, move csv to archive folder
 
 
 #--- plygrp_data ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. --name-contains, only export policy groups whose name contains this text
 3. --solution, policy group solution filter, default sdwan
 4. --outdir, output folder, default output/policy_groups_json
@@ -274,31 +297,31 @@ policy groups with no associated devices are skipped.
 
 #--- update_confgrp ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
-2. --group, only process one config-group name from conf.py under the selected project
+1. -p project, default from DEFAULT_PROJECT in settings.json
+2. --group, only process one config-group name from settings.json under the selected project
 3. --yes, skip confirmation prompt
 4. --dry-run, build and print payloads without PUT/deploy
 note:
-conf.py confgrps is project-scoped:
-   confgrps = {
+settings.json confgrps is project-scoped:
+   "confgrps": {
        "project_name": {
            "config_group_name": [
                {"device-id": "...", "variable_name": "value"}
            ]
        }
    }
-the default project comes from DEFAULT_PROJECT in conf.py; add a matching confgrps entry or use -p to select a project listed under confgrps.
+the default project comes from DEFAULT_PROJECT in settings.json; add a matching confgrps entry or use -p to select a project listed under confgrps.
 
 
 #--- update_plygrp ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
-2. --group, only process one policy-group name from conf.py under the selected project
+1. -p project, default from DEFAULT_PROJECT in settings.json
+2. --group, only process one policy-group name from settings.json under the selected project
 3. --yes, skip confirmation prompt
 4. --dry-run, build and print payloads without PUT/deploy
 note:
-conf.py plygrps is project-scoped:
-   plygrps = {
+settings.json plygrps is project-scoped:
+   "plygrps": {
        "project_name": {
            "policy_group_name": {
                "profile-type": "application-priority",
@@ -338,7 +361,7 @@ Multiple entries are applied to the same original parcel and sent in one PUT, so
 
 #--- device_info ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 note:
 Prompts for comma-separated system IPs; press Enter to include all devices.
 CSV reports are saved under output/reports/.
@@ -347,7 +370,7 @@ CSV reports are saved under output/reports/.
 #--- generate_pat ---
 Requests a JWT from the selected Cisco SD-WAN Manager /jwt/login endpoint.
 flags
-1. -p, --project, project from conf.py, default from DEFAULT_PROJECT in conf.py
+1. -p, --project, project from settings.json, default from DEFAULT_PROJECT in settings.json
 2. -d, --days, token duration in days; fractional values are accepted
 3. -m, --minutes, token duration in minutes
 4. --service, optional destination keyring service name
@@ -368,7 +391,7 @@ examples:
 
 #--- interface_info ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -c, --csv, save to one combined CSV file
 3. -e, --excel, save to one combined Excel (.xlsx) file; globally routable public IPs in the ip-address column use red text
 4. -r, --relax, match any part of the interface name
@@ -398,7 +421,7 @@ examples:
 
 #--- db_backup ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. --timeout (not really used, this ssh timeout)
 note: 
 hard set timer for ssh in run_batch to support longer time to run backup cmd
@@ -412,14 +435,14 @@ PIN is not supported yet, ssh (requires Py_ssh) and scp use the same credentail
 
 #--- wanif ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 note:
 this gets the SPI remaining lifetime
 
 
 #--- get_event ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. --hours, look back this many hours, default 24
 3. --minutes, look back this many minutes, overrides --hours
 4. --page-size, number of events to request, default 100
@@ -441,7 +464,7 @@ saved JSON formats entry_time and statcycletime as readable time strings.
 
 #--- get_stats_approute ---
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. --hours, look back this many hours, default 24
 3. --minutes, look back this many minutes, overrides --hours
 4. --detail, use detail tunnel stats instead of summary
@@ -463,7 +486,7 @@ example:
 
 #-- speed_test --#
 flags
-1. -p project, default from DEFAULT_PROJECT in conf.py
+1. -p project, default from DEFAULT_PROJECT in settings.json
 2. -dubug, enable payload print out
 
 ### Custom output folders

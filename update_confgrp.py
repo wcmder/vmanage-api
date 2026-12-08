@@ -39,13 +39,13 @@ def _project_confgrps(project):
     if project not in confgrps:
         valid_projects = ", ".join(sorted(confgrps)) or "none"
         raise Exception(
-            f"Project '{project}' is not listed in conf.py confgrps. "
+            f"Project '{project}' is not listed in settings.json confgrps. "
             f"Add confgrps['{project}'] or select one of: {valid_projects}"
         )
 
     project_groups = confgrps[project]
     if not isinstance(project_groups, dict):
-        raise Exception(f"conf.py confgrps['{project}'] must be a dictionary of config-group names")
+        raise Exception(f"settings.json confgrps['{project}'] must be a dictionary of config-group names")
     return project_groups
 
 
@@ -152,7 +152,7 @@ def build_put_payload(group, vars_resp, updates):
 def main():
     parser = argparse.ArgumentParser(description="Update UX 2.0 config-group device variable values")
     parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
-    parser.add_argument("--group", help="Only process one config-group name from conf.py")
+    parser.add_argument("--group", help="Only process one config-group name from settings.json")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true", help="Build and print payloads without PUT")
     args = parser.parse_args()
@@ -173,13 +173,13 @@ def main():
         if args.group not in project_confgrps:
             print(
                 f"[ERROR] Config group '{args.group}' is not listed in "
-                f"conf.py confgrps['{project}']"
+                f"settings.json confgrps['{project}']"
             )
             return
         wanted = {args.group: project_confgrps[args.group]}
 
     if not wanted:
-        print(f"[ERROR] No config-group variable updates found in conf.py confgrps['{project}']")
+        print(f"[ERROR] No config-group variable updates found in settings.json confgrps['{project}']")
         return
 
     config = PROJECT_CONFIG[project]

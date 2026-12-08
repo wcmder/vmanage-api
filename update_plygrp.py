@@ -139,13 +139,13 @@ def _project_plygrps(project):
     if project not in plygrps:
         valid_projects = ", ".join(sorted(plygrps)) or "none"
         raise Exception(
-            f"Project '{project}' is not listed in conf.py plygrps. "
+            f"Project '{project}' is not listed in settings.json plygrps. "
             f"Add plygrps['{project}'] or select one of: {valid_projects}"
         )
 
     project_groups = plygrps[project]
     if not isinstance(project_groups, dict):
-        raise Exception(f"conf.py plygrps['{project}'] must be a dictionary of policy-group names")
+        raise Exception(f"settings.json plygrps['{project}'] must be a dictionary of policy-group names")
     return project_groups
 
 
@@ -607,7 +607,7 @@ def build_jobs(session, vmanage_host, wanted):
 def main():
     parser = argparse.ArgumentParser(description="Update UX 2.0 policy-group policy parcel values")
     parser.add_argument("-p", "--project", default=DEFAULT_PROJECT, help="Project name (default: %(default)s)")
-    parser.add_argument("--group", help="Only process one policy-group name from conf.py")
+    parser.add_argument("--group", help="Only process one policy-group name from settings.json")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true", help="Build and print payloads without PUT/deploy")
     args = parser.parse_args()
@@ -628,13 +628,13 @@ def main():
         if args.group not in project_plygrps:
             print(
                 f"[ERROR] Policy group '{args.group}' is not listed in "
-                f"conf.py plygrps['{project}']"
+                f"settings.json plygrps['{project}']"
             )
             return
         wanted = {args.group: project_plygrps[args.group]}
 
     if not wanted:
-        print(f"[ERROR] No policy-group updates found in conf.py plygrps['{project}']")
+        print(f"[ERROR] No policy-group updates found in settings.json plygrps['{project}']")
         return
 
     config = PROJECT_CONFIG[project]

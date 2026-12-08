@@ -8,7 +8,7 @@ keying password + pin is NOT supported
 2. Parses output:
       Successfully saved backup to /opt/data/backup/<file>.tar.gz
 3. Downloads the .tar.gz via SFTP
-4. Uses SAME project credential from conf.py keyring_service + keyring_id
+4. Uses SAME project credential from settings.json keyring_service + keyring_id
 """
 
 import sys
@@ -128,7 +128,7 @@ def find_latest_backup_via_vshell(
 
 def get_project_credentials(config: dict) -> tuple[str, str]:
     """
-    Pull username + password from keyring using conf.py settings.
+    Pull username + password from keyring using settings.json settings.
     """
 
     service = config["keyring_service"]

@@ -1,0 +1,19 @@
+{
+  "DEFAULT_PROJECT": "example",
+  "PROJECT_CONFIG": {
+    "example": {
+      "vmanage_host": "https://manager.example.com",
+      "auth_type": "password",
+      "keyring_service": "sdwan-example",
+      "keyring_id": "your-username",
+      "requires_pin": false,
+      "jwt_duration": 3600
+    }
+  },
+  "confgrps": {
+    "example": {}
+  },
+  "plygrps": {
+    "example": {}
+  }
+}

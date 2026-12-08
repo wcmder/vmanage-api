@@ -52,3 +52,11 @@ output/
 
 # Short-lived API credentials (never commit)
 .auth_cache/
+
+# Private configuration
+/conf_local.py
+.env
+.env.*
+!.env.example
+/conf_local.json
+/settings.json
