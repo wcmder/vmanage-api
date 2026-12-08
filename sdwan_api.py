@@ -714,6 +714,18 @@ def get_config_group_devices(session, vmanage_host, config_group_id):
     return data or []
 
 
+def get_config_group_device_variables_schema(session, vmanage_host, config_group_id):
+    """Return group variable definitions, including sub-feature variables."""
+    url = f"{vmanage_host}/dataservice/v1/config-group/{config_group_id}/device/variables/schema?all=true"
+    resp = api_get_with_backoff(session, url)
+    if resp.status_code != 200:
+        raise Exception(
+            f"Failed to fetch variable schema for configuration group {config_group_id}. "
+            f"HTTP {resp.status_code}: {resp.text}"
+        )
+    return resp.json()
+
+
 def get_config_group_device_variables(session, vmanage_host, config_group_id):
     """Return per-device variable values for a configuration group."""
     url = f"{vmanage_host}/dataservice/v1/config-group/{config_group_id}/device/variables"

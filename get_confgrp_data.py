@@ -20,6 +20,39 @@ def _is_missing_value(value):
     return value is None or value == ""
 
 
+def _schema_variable_names(schema):
+    """Read variable lists or JSON Schema properties, preserving declaration order."""
+    names = []
+    seen = set()
+
+    def add(name):
+        if isinstance(name, str) and name and name not in seen:
+            names.append(name)
+            seen.add(name)
+
+    def visit(node):
+        if isinstance(node, list):
+            for item in node:
+                if isinstance(item, dict) and "name" in item:
+                    add(item["name"])
+                else:
+                    visit(item)
+        elif isinstance(node, dict):
+            properties = node.get("properties")
+            if isinstance(properties, dict):
+                # Each key is a variable; its nested properties describe its
+                # value, label and metadata, rather than additional variables.
+                for name in properties:
+                    add(name)
+                return
+            for key, value in node.items():
+                if key != "properties" and isinstance(value, (dict, list)):
+                    visit(value)
+
+    visit(schema)
+    return names
+
+
 def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.05, template=False):
     """
     Inventory-free export for vManage 20.15+ UX 2.0:
@@ -29,8 +62,8 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
     Template mode:
       - Write CSV with HEADERS ONLY
       - Do NOT skip empty groups
-      - Headers come ONLY from deployed device variables
-      - Empty groups will have 'Device ID' only
+      - Headers come from group variable schemas, including sub-features
+      - Do not fetch device associations or values
     """
     outdir.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now().strftime("%Y%m%d")
@@ -53,7 +86,7 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         if name_filter and name_filter not in name:
             continue
 
-        members = sdwan_api.get_config_group_devices(session, vmanage_host, gid)
+        members = [] if template else sdwan_api.get_config_group_devices(session, vmanage_host, gid)
         members_by_gid[gid] = {"name": name, "members": members}
 
         safe_name = name.replace(os.sep, "_")
@@ -71,7 +104,7 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         "pseudo_commit_timer": "Rollback Timer (sec)",
     }
 
-    written = skipped = total_devices = 0
+    written = skipped = total_devices = failed = 0
 
     # 3) Export per group
     for g in groups:
@@ -96,8 +129,23 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         dev_vars = {}
         seen = set()
 
-        # Only derive headers from actual devices
-        if members:
+        if template:
+            try:
+                schema = sdwan_api.get_config_group_device_variables_schema(session, vmanage_host, gid)
+            except Exception as exc:
+                print(f"ERROR: {safe_name.ljust(maxlen)} ({gid}): {exc}")
+                failed += 1
+                time.sleep(sleep)
+                continue
+            ordered_var_names = _schema_variable_names(schema)
+            if not ordered_var_names:
+                print(
+                    f"ERROR: No variable headers recognized for {name}. "
+                    "The group may have no variables or use an unsupported schema format."
+                )
+                failed += 1
+                continue
+        elif members:
             vars_resp = sdwan_api.get_config_group_device_variables(session, vmanage_host, gid) or {}
 
             for d in (vars_resp.get("devices") or []):
@@ -124,9 +172,9 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         col8_var = ordered_var_names[6] if len(ordered_var_names) >= 7 else None
 
         # Sort VPN columns alphabetically, keeping all other columns in place.
-        vpn_names = iter(sorted(v for v in ordered_var_names if v.startswith("vpn_")))
+        vpn_names = iter(sorted(v for v in ordered_var_names if v.startswith("vpn")))
         ordered_var_names = [
-            next(vpn_names) if v.startswith("vpn_") else v
+            next(vpn_names) if v.startswith("vpn") else v
             for v in ordered_var_names
         ]
 
@@ -157,13 +205,15 @@ def export_all_groups(session, vmanage_host, outdir, name_filter=None, sleep=0.0
         cnt = str(len(members)).rjust(count_width)
         status = "TEMPLATE" if template else ("good" if good else "BAD")
 
-        print(f"SAVED: {safe_name.ljust(maxlen)} ({cnt} devices / {status})")
+        detail = f"{len(ordered_var_names)} variables / TEMPLATE" if template else f"{cnt} devices / {status}"
+        print(f"SAVED: {safe_name.ljust(maxlen)} ({detail})")
         written += 1
         time.sleep(sleep)
 
     return {
         "written": written,
         "skipped": skipped,
+        "failed": failed,
         "totalg": len(groups),
         "totald": total_devices,
     }
@@ -183,12 +233,20 @@ def main():
     ap = argparse.ArgumentParser(description="Export CSVs for UX 2.0 Configuration Groups (20.15+)")
     ap.add_argument("-p", "--project", default=DEFAULT_PROJECT)
     ap.add_argument("--name-contains")
-    ap.add_argument("--outdir", type=pathlib.Path,
+    output_args = ap.add_mutually_exclusive_group()
+    output_args.add_argument("--outdir", type=pathlib.Path,
                     default=pathlib.Path("output") / "config_groups_csv")
+    output_args.add_argument("--out", type=pathlib.Path, metavar="DIR",
+                             help="Save to output/DIR (created automatically)")
     ap.add_argument("-a", "--archive", action="store_true")
     ap.add_argument("-t", "--template", action="store_true",
-                    help="Write headers-only CSVs; empty groups get Device ID only")
+                    help="Export group variable schema headers, including empty groups; ignore device values")
     args = ap.parse_args()
+
+    if args.out is not None:
+        if args.out.is_absolute() or ".." in args.out.parts or not args.out.parts:
+            ap.error("--out must be a relative directory under output, without '..'")
+        args.outdir = pathlib.Path("output") / args.out
 
     cfg = build_project_config(args)
     session, _ = sdwan_api.authenticate(cfg)
@@ -214,8 +272,9 @@ def main():
     print(
         f"\nSummary: {res['written']} CSV saved, "
         f"{res['skipped']} empty group skipped, "
+        f"{res['failed']} failed, "
         f"{res['totalg']} config groups, "
-        f"{res['totald']} devices"
+        + ("device data not queried" if args.template else f"{res['totald']} devices")
     )
     print(f"\nDONE! see folder -> {args.outdir}\n")
 
