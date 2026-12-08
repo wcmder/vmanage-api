@@ -23,8 +23,8 @@ working tree. Review other files for private data as well.
 
 #--- new env ---
 1. build a env in the code dir
-   python3 -m venv env-* (note: evn-*/ dir is not tracked in git)
-   source env-*/bin/activate
+   python3 -m venv venv
+   source venv/bin/activate
 
 2. install needed package - example
    pip install pandas openpyxl

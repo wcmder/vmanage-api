@@ -43,6 +43,7 @@ override.tf.json
 bin/
 include/
 lib/
+venv/
 env/
 *.wpr
 *.wpu
