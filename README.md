@@ -239,9 +239,9 @@ The --only-peer-cidr check uses only BFD sessions whose state is up, before appl
 The --only-peer-sid check also runs before -r or -m output filtering and checks the remote peer's site-id, not the local router's site ID. Missing or invalid UP peer site IDs exclude the router. If both --only-peer-cidr and --only-peer-sid are supplied, both conditions must pass. Down sessions remain in the output subject to the existing output filters.
 
 Example:
-   python get_bfd_session.py -p dos --sys-ip output/reports/interfaces.csv -r
-   python get_bfd_session.py -p dos --sys-ip output/reports/interfaces.csv --only-peer-cidr 10.20.0.0/16
-   python get_bfd_session.py -p dos --only-peer-sid 100,200,300
+   python get_bfd_session.py -p project_name --sys-ip output/reports/interfaces.csv -r
+   python get_bfd_session.py -p project_name --sys-ip output/reports/interfaces.csv --only-peer-cidr 10.20.0.0/16
+   python get_bfd_session.py -p project_name --only-peer-sid 100,200,300
 
 
 #--- ctl cx ---
@@ -383,10 +383,10 @@ The SD-WAN Manager maximum token duration is 1,800 seconds, so day values must r
 The token, UTC generation/expiration details, and selected keyring service/username are saved to a unique output/<project>/token_<YYYYMMDD_HHMMSS_microseconds>.txt file with owner-only permissions, so later runs do not overwrite earlier tokens. If keyring storage is skipped, both keyring fields say not stored.
 After saving the file, the script asks whether to store the JWT in keyring. If accepted, --user defaults to token and the script prompts for a service name when --service was omitted.
 examples:
-   env-csdwanapi/bin/python ./generate_pat.py -p dos
-   env-csdwanapi/bin/python ./generate_pat.py -p dos -m 15
-   env-csdwanapi/bin/python ./generate_pat.py -p dos -d 1
-   env-csdwanapi/bin/python ./generate_pat.py -p dos --service dos_jwt --user token
+   env-csdwanapi/bin/python ./generate_pat.py -p project_name
+   env-csdwanapi/bin/python ./generate_pat.py -p project_name -m 15
+   env-csdwanapi/bin/python ./generate_pat.py -p project_name -d 1
+   env-csdwanapi/bin/python ./generate_pat.py -p project_name --service example_jwt --user token
 
 
 #--- interface_info ---
@@ -410,13 +410,13 @@ Port status, administrative status, negotiation, duplex, and speed columns are o
 The --cidr filter combines with the interactive filters: an interface must satisfy all selected filters. Membership is checked against the interface IP, including when the API returns an address with a prefix length. Missing, invalid, and unspecified addresses (0.0.0.0 or ::) are excluded. The CIDR must include a prefix; host bits are normalized (10.20.1.2/16 becomes 10.20.0.0/16). Invalid CIDRs are rejected before connecting to Manager.
 If a GET request returns HTTP 401 during a long scan, the session automatically reauthenticates and retries the request once. PIN-enabled projects prompt for a fresh PIN; other projects reuse their configured keyring credential. Reauthentication activity is printed to the console.
 examples:
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -c
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --security-data
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e -i --port-status
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -e --cidr 10.20.0.0/16
-   env-csdwanapi/bin/python ./get_interface_info.py -p dos -c --cidr 2001:db8::/32
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -c
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -e
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -e -i
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -e -i --security-data
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -e -i --port-status
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -e --cidr 10.20.0.0/16
+   env-csdwanapi/bin/python ./get_interface_info.py -p project_name -c --cidr 2001:db8::/32
 
 
 #--- db_backup ---
@@ -430,7 +430,7 @@ these timers are not for sftp copy cmd
    idle_quiet=180,      3 mins timeout if no output byte received
    per_cmd_timeout=600, 6 mins timeout per cmd
 PIN is not supported yet, ssh (requires Py_ssh) and scp use the same credentail
-   python get_db_backup.py -p dos_admin
+   python get_db_backup.py -p project_name_admin
 
 
 #--- wanif ---
@@ -455,10 +455,10 @@ normal run prompts for comma-separated system_ip(s) and then shows a custom even
    interface-state-change
    control-connection-state-change
 example:
-   env-csdwanapi/bin/python ./get_event.py -p dos
-   env-csdwanapi/bin/python ./get_event.py -p dos --minutes 30
-   env-csdwanapi/bin/python ./get_event.py -p dos --raw
-   env-csdwanapi/bin/python ./get_event.py -p dos --out
+   env-csdwanapi/bin/python ./get_event.py -p project_name
+   env-csdwanapi/bin/python ./get_event.py -p project_name --minutes 30
+   env-csdwanapi/bin/python ./get_event.py -p project_name --raw
+   env-csdwanapi/bin/python ./get_event.py -p project_name --out
 saved JSON formats entry_time and statcycletime as readable time strings.
 
 
@@ -478,10 +478,10 @@ default summary pulls app-route tunnel summary rows from:
 detail pulls app-route tunnel detail rows from:
    /statistics/approute/device/tunnels
 example:
-   env-csdwanapi/bin/python ./get_stats_approute.py -p dos
-   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --minutes 30
-   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --detail
-   env-csdwanapi/bin/python ./get_stats_approute.py -p dos --detail --out
+   env-csdwanapi/bin/python ./get_stats_approute.py -p project_name
+   env-csdwanapi/bin/python ./get_stats_approute.py -p project_name --minutes 30
+   env-csdwanapi/bin/python ./get_stats_approute.py -p project_name --detail
+   env-csdwanapi/bin/python ./get_stats_approute.py -p project_name --detail --out
 
 
 #-- speed_test --#
@@ -499,8 +499,8 @@ Use `--out folder-name` with `get_bfd_session.py`, `get_bgp_routes.py`,
 to save results and error logs beneath `output/folder-name`:
 
 ```bash
-python get_bfd_session.py -p dos --out pre-change
-python get_interface_info.py -p dos -c --out pre-change
+python get_bfd_session.py -p project_name --out pre-change
+python get_interface_info.py -p project_name -c --out pre-change
 ```
 
 The folder is created automatically. Without `--out`, existing defaults remain:
