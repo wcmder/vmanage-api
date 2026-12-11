@@ -165,10 +165,30 @@ The internet-connected staging computer should use the same operating system, CP
 
 
 #-- keyring (Mac and Win) --
-1. setup kerying secret in command line - set password
-   python3 -c 'import keyring; keyring.set_password("service_name", "user_name", "password")'
-   py -c 'import keyring, getpass; keyring.set_password("service_name", "user_name", getpass.getpass("Password: "))'
-   python3 -c 'import keyring; svc='svc_name'; user="xxx"; pwd="xxx"; keyring.set_password(svc, 'username', user); keyring.set_password(svc, 'password', pwd)''
+
+Set keyring secrets from the command line. Replace the service and account labels
+as needed; `getpass` prompts for secrets without displaying them or putting them
+in shell history.
+
+macOS:
+
+```bash
+python3 -c 'import keyring, getpass; keyring.set_password("service_name", "user_name", getpass.getpass("Password: "))'
+```
+
+Windows PowerShell:
+
+```powershell
+py -c 'import keyring, getpass; keyring.set_password("service_name", "user_name", getpass.getpass("Password: "))'
+```
+
+To store both a username and password as separate secrets under one service:
+
+```bash
+python3 -c 'import keyring, getpass; svc="svc_name"; user=getpass.getpass("Username: "); pwd=getpass.getpass("Password: "); keyring.set_password(svc, "username", user); keyring.set_password(svc, "password", pwd)'
+```
+
+On Windows PowerShell, use `py` in place of `python3` for this command.
 
 ## PAT authentication
 
