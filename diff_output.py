@@ -109,10 +109,10 @@ def prompt_user_file_selection(output_dir="output"):
 
     return pre_file, post_file
 
-def find_raw_lines_for_norm(norm_list, raw_to_norm_map):
+def find_raw_lines_for_norm(norm_list, raw_norm_pairs):
     matches = []
     seen_norms = Counter()
-    for raw, norm in raw_to_norm_map.items():
+    for raw, norm in raw_norm_pairs:
         if norm in norm_list and seen_norms[norm] < norm_list.count(norm):
             matches.append((norm, raw))
             seen_norms[norm] += 1
@@ -186,10 +186,9 @@ def main():
         pre_routes_raw = pre_data.get(device, [])
         post_routes_raw = post_data.get(device, [])
 
-        # normalized the list to dict { raw: norm, ...}
-        # if no skips, raw = norm
-        pre_raw_to_norm = {
-            r: norm for r in pre_routes_raw
+        # Preserve every row, including exact duplicates, before normalization.
+        pre_raw_norm_pairs = [
+            (r, norm) for r in pre_routes_raw
             if (
                 norm := normalize_route(
                     r,
@@ -199,9 +198,9 @@ def main():
                     use_drop_keys=not args.no_skip,
                 )
             ) is not None
-        }
-        post_raw_to_norm = {
-            r: norm for r in post_routes_raw
+        ]
+        post_raw_norm_pairs = [
+            (r, norm) for r in post_routes_raw
             if (
                 norm := normalize_route(
                     r,
@@ -211,19 +210,16 @@ def main():
                     use_drop_keys=not args.no_skip,
                 )
             ) is not None
-        }
+        ]
 
-        # count how many possible same norm in one device
-        # return counter{{norm:count}, {x:y, ...}}
-        # if no skips, count is always 1
-        pre_norm_counter = Counter(pre_raw_to_norm.values())
-        post_norm_counter = Counter(post_raw_to_norm.values())
+        # Count all occurrences of each normalized connection or route.
+        pre_norm_counter = Counter(norm for _, norm in pre_raw_norm_pairs)
+        post_norm_counter = Counter(norm for _, norm in post_raw_norm_pairs)
 
         only_in_pre_norms = []
         only_in_post_norms = []
 
         # get the delta of norm in pre / post
-        # if no skips, delta is alawys 0
         for norm, count in pre_norm_counter.items():
             delta = count - post_norm_counter.get(norm, 0)
             if delta > 0:
@@ -232,7 +228,6 @@ def main():
             #    print(f"PRE-DUP ---------- {norm}")            
 
         # get the delta of norm in post / pre
-        # if no skips, delta is alawys 0
         for norm, count in post_norm_counter.items():
             delta = count - pre_norm_counter.get(norm, 0)
             if delta > 0:
@@ -240,8 +235,8 @@ def main():
             #if delta > 1:
             #    print(f"POST-DUP ---------- {norm}") 
                 
-        only_in_pre_lines = find_raw_lines_for_norm(only_in_pre_norms, pre_raw_to_norm)
-        only_in_post_lines = find_raw_lines_for_norm(only_in_post_norms, post_raw_to_norm)
+        only_in_pre_lines = find_raw_lines_for_norm(only_in_pre_norms, pre_raw_norm_pairs)
+        only_in_post_lines = find_raw_lines_for_norm(only_in_post_norms, post_raw_norm_pairs)
 
         if only_in_pre_lines or only_in_post_lines:
             has_diff = True
