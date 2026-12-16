@@ -213,11 +213,11 @@ Enable PAT authentication for a project in `PROJECT_CONFIG` in `settings.json` (
     "vmanage_host": "https://manager.example.com",
     "auth_type": "pat",
     "keyring_service": "devnet",
-    "pat_keyring_id": "pat"
+    "keyring_id": "pat"
 }
 ```
 
-`pat_keyring_id` is only a fixed keyring lookup label, not the Manager username. It defaults to `pat` when omitted. The PAT must be a three-part JWT containing `csrf`; the client installs both the `Authorization: Bearer` and `X-XSRF-TOKEN` headers. On HTTP 401, it reloads the PAT from keyring and retries once. Replace the keyring value if the token is expired, deleted, or regenerated in Manager.
+For PAT authentication, `keyring_service` and `keyring_id` select the stored token. Set `keyring_id` to the label used when storing the PAT (such as `pat` or your existing account label); it is required and is not sent as a Manager username. `pat_keyring_id` is no longer used. The PAT must be a three-part JWT containing `csrf`; the client installs both the `Authorization: Bearer` and `X-XSRF-TOKEN` headers. On HTTP 401, it reloads the PAT from keyring and retries once. Replace the keyring value if the token is expired, deleted, or regenerated in Manager.
 
 Do not place a PAT in `settings.json`, command-line arguments, or an output file. `get_db_backup.py` does not support PAT authentication; it continues to require `keyring_id` and its SSH/SFTP password in keyring.
 

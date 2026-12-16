@@ -82,19 +82,41 @@ class PatAuthenticationTests(unittest.TestCase):
             "vmanage_host": "https://manager.example.com",
             "auth_type": "pat",
             "keyring_service": "service",
-            "pat_keyring_id": "pat",
+            "keyring_id": "derwc",
         }
 
     def test_apply_pat_sets_bearer_and_csrf_headers(self):
         token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
         session = FakeSession()
 
-        with patch("sdwan_api.keyring.get_password", return_value=token):
+        with patch("sdwan_api.keyring.get_password", return_value=token) as lookup:
             sdwan_api._apply_pat_auth(session, self.config)
+
+        lookup.assert_called_once_with("service", "derwc")
 
         self.assertEqual(session.headers["Authorization"], f"Bearer {token}")
         self.assertEqual(session.headers["X-XSRF-TOKEN"], "csrf-value")
         self.assertTrue(session.cookies.cleared)
+
+    def test_pat_uses_keyring_id_even_with_legacy_pat_label(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
+        config = dict(self.config, pat_keyring_id="legacy-label")
+        with patch("sdwan_api.keyring.get_password", return_value=token) as lookup:
+            sdwan_api._apply_pat_auth(FakeSession(), config)
+        lookup.assert_called_once_with("service", "derwc")
+
+    def test_pat_refresh_uses_same_keyring_id(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
+        session = FakeSession([FakeResponse(payload={"data": []})])
+        with (
+            patch("sdwan_api.requests.Session", return_value=session),
+            patch("sdwan_api.keyring.get_password", return_value=token) as lookup,
+        ):
+            sdwan_api.authenticate(self.config)
+            self.assertTrue(session._sdwan_reauthenticate())
+        self.assertEqual(lookup.call_count, 2)
+        for call in lookup.call_args_list:
+            self.assertEqual(call.args, ("service", "derwc"))
 
     def test_apply_pat_rejects_expired_token(self):
         token = make_jwt(csrf="csrf-value", exp=time.time() - 1)
@@ -125,6 +147,35 @@ class PatAuthenticationTests(unittest.TestCase):
         self.assertIs(result_session, session)
         self.assertEqual(devices, [{"system-ip": "192.0.2.1"}])
         self.assertEqual(session._sdwan_auth_type, "pat")
+
+    def test_pat_success_message_requires_successful_device_request(self):
+        token = make_jwt(csrf="csrf-value", exp=time.time() + 3600)
+        for outcome in ("success", "timeout", "unauthorized"):
+            with self.subTest(outcome=outcome):
+                session = FakeSession()
+                def device_request(*args, **kwargs):
+                    self.assertFalse(any(
+                        call.args == ("Authenticated with PAT.",)
+                        for call in printed.call_args_list
+                    ))
+                    if outcome == "timeout":
+                        raise sdwan_api.requests.exceptions.RequestException("timed out")
+                    return FakeResponse(200 if outcome == "success" else 401,
+                                        payload={"data": []})
+                with (
+                    patch("sdwan_api.requests.Session", return_value=session),
+                    patch("sdwan_api.keyring.get_password", return_value=token),
+                    patch.object(session, "get", side_effect=device_request),
+                    patch("builtins.print") as printed,
+                ):
+                    if outcome == "success":
+                        sdwan_api.authenticate(self.config)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            sdwan_api.authenticate(self.config)
+                successes = [call for call in printed.call_args_list
+                             if call.args == ("Authenticated with PAT.",)]
+                self.assertEqual(len(successes), 1 if outcome == "success" else 0)
 
     def test_401_reloads_authentication_and_retries_once(self):
         session = FakeSession([FakeResponse(401), FakeResponse(200)])

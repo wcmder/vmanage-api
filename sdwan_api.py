@@ -141,7 +141,7 @@ def _apply_pat_auth(
 ) -> None:
     """Load a Manager-generated PAT from keyring and apply its JWT headers."""
     service = project_config["keyring_service"]
-    keyring_id = project_config.get("pat_keyring_id", "pat")
+    keyring_id = project_config["keyring_id"]
     token = keyring.get_password(service, keyring_id)
     if not token:
         raise ValueError(
@@ -284,9 +284,9 @@ def authenticate(project_config):
     s.headers.update({"User-Agent": "sdwan-api/compat"})
 
     if auth_type == "pat":
-        pat_keyring_id = project_config.get("pat_keyring_id", "pat")
-        print(f"\nPAT credential for {base} (keyring key: {pat_keyring_id}):\n")
         try:
+            keyring_id = project_config["keyring_id"]
+            print(f"\nPAT credential for {base} (keyring key: {keyring_id}):\n")
             _apply_pat_auth(s, project_config)
         except (KeyError, ValueError, keyring.errors.KeyringError) as exc:
             raise SystemExit(f"[ERROR] PAT authentication setup failed: {exc}") from exc
@@ -304,7 +304,6 @@ def authenticate(project_config):
 
         s._sdwan_reauthenticate = reauthenticate
         s._sdwan_auth_type = "pat"
-        print("Authenticated with PAT.")
     elif auth_type == "password":
         keyring_id = project_config["keyring_id"]
         requires_pin = project_config.get("requires_pin", False)
@@ -395,6 +394,8 @@ def authenticate(project_config):
         raise SystemExit(f"[ERROR] /dataservice/device failed. status={r.status_code} location={loc} body~={snippet}")
 
     devices = r.json().get("data", [])
+    if auth_type == "pat":
+        print("Authenticated with PAT.")
     return s, devices
 
 
